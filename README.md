@@ -107,7 +107,7 @@ sequenceDiagram
     Agent-->>You: raw bytes both ways
 ```
 
-Or just add it in the panel (e.g. `mongo` → `127.0.0.1:27017`, and it
+Or just add it in the panel (e.g. `mongo` → `127.0.0.1:27017`) and it
 shows the exact command with a token for that connection:
 
 ```bash
