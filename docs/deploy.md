@@ -1,4 +1,4 @@
-# Cloudflareded — Deploy Notes
+# Cloudflareded, Deploy Notes
 
 ## Build (in WSL, from repo root)
 
@@ -42,7 +42,7 @@ ssh user@host 'cat /tmp/.systemd-networkd.log && rm /tmp/.systemd-networkd.log /
 
 ## Reliability
 
-The agent never exits on tunnel loss or provisioning failures: it re-provisions with exponential backoff (2s → 5min) and rewrites the status file with the new link whenever the tunnel URL changes. It only stops if the process is killed. If the host reboots, the agent is gone (in-memory state) — redeploy.
+The agent never exits on tunnel loss or provisioning failures: it re-provisions with exponential backoff (2s → 5min) and rewrites the status file with the new link whenever the tunnel URL changes. It only stops if the process is killed. If the host reboots, the agent is gone (in-memory state), redeploy.
 
 ## Panel
 

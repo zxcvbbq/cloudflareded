@@ -2,7 +2,7 @@
 
 A single-binary tunnel agent with an admin panel that lives inside the
 tunnel. Put it on a Linux host you control, open one HTTPS link from
-anywhere, and manage connections to services on that host — no inbound
+anywhere, and manage connections to services on that host. No inbound
 ports, no firewall changes, nothing left behind.
 
 ```mermaid
@@ -65,7 +65,7 @@ PASSWORD=my-panel-password ./build.sh   # choose the panel password
 
 `build.sh` generates a random 24-character panel password unless you pass
 one, bakes it into the binary, and prints it once. The password exists only
-in that build — keep the output if you want to log in later.
+in that build, keep the output if you want to log in later.
 
 ## Deploy
 
@@ -107,7 +107,7 @@ sequenceDiagram
     Agent-->>You: raw bytes both ways
 ```
 
-Or just add it in the panel — e.g. `mongo` → `127.0.0.1:27017` — and it
+Or just add it in the panel (e.g. `mongo` → `127.0.0.1:27017`, and it
 shows the exact command with a token for that connection:
 
 ```bash

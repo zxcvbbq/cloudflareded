@@ -1,4 +1,4 @@
-# Cloudflareded — Stealth Tunnel Agent — Design
+# Cloudflareded, Stealth Tunnel Agent, Design
 
 Fork of upstream cloudflared (2026.12.0) rebuilt as a covert remote-access tunnel agent, reverse-engineered from the sample binary `cloudflared-linux-amd64-stealth` (a.k.a. `gcc`). No source exists for the sample; behavior was recovered from its string/symbol table and will be verified against the running binary in WSL (sample used as behavioral oracle).
 
@@ -12,7 +12,7 @@ Flow: `operator client -> trycloudflare URL /<panel-path|/svc/<id>> -> agent on 
 
 - Full tunnel parity with the sample: quick tunnels (`trycloudflare.com`), dynamic TCP and HTTP service mapping to remote localhost targets, admin panel through the tunnel.
 - Panel features: login (operator-chosen password), dashboard, service add/remove/update, file browser (ls/read/write/mkdir/rename/delete/download), exec, programmatic token API (`X-<name>-Token` style), CSRF protection.
-- **Connection workflow:** adding a connection in the panel generates a ready-to-use client link — the full `cloudflared access tcp --hostname https://<tunnel>/<path>/tcp/<svc> --url 127.0.0.1:<localport> --header "X-Session-Id: <token>"` command — with a per-connection issued token, revocable from the panel.
+- **Connection workflow:** adding a connection in the panel generates a ready-to-use client link, the full `cloudflared access tcp --hostname https://<tunnel>/<path>/tcp/<svc> --url 127.0.0.1:<localport> --header "X-Session-Id: <token>"` command, with a per-connection issued token, revocable from the panel.
 - Stealth kit parity + improvements: self-delete of the on-disk binary, memfd re-exec, process name/argv masquerade, output silencing, daemonize.
 - Operator's password delivered at deploy time (file or env), never baked into the binary.
 - Panel path configurable per deployment (default: random, revealed once via secret file).
@@ -24,7 +24,7 @@ Flow: `operator client -> trycloudflare URL /<panel-path|/svc/<id>> -> agent on 
 
 - Named tunnels / Cloudflare Zero Trust accounts (quick tunnels only, like the sample's default use).
 - Windows/macOS agent targets (linux/amd64 only; build host is WSL).
-- GUI desktop app — the panel is web UI served through the tunnel (matches sample and operator's confirmation).
+- GUI desktop app, the panel is web UI served through the tunnel (matches sample and operator's confirmation).
 - Hiding from EDR/kernels with eBPF monitoring; masquerade is userland (ps/top/argv), same as sample.
 
 ## Constraints
@@ -46,7 +46,7 @@ Flow: `operator client -> trycloudflare URL /<panel-path|/svc/<id>> -> agent on 
 - **`servicehub`** (new): embedded admin hub. Serves `/<hub-path>/…` through the tunnel proxy. Owns: session store (signed `__Host-…` cookie, CSRF), token store (issue/revoke, constant-time compare), service registry (TCP + HTTP origins, validate targets, forbid dialing the hub itself and forbidden CIDRs), reverse proxy for HTTP origins (path rewriting, response rewriting, host matching), TCP bridge over WebSocket for TCP origins, file API, exec API, audit log, body-size limits, login rate limiting. Assets (HTML/CSS/JS) embedded, neutral branding, no product-name strings.
 - **`proc`** (new): stealth kit, linux-only. `selfDelete` (unlink `/proc/self/exe`, once), `launchFromMemfd` (memfd_create + fexecve re-exec, so the disk copy can be removed before the real process starts), `pickPname`/`applyPname`/`setCmdline` (argv masquerade; candidate names sampled from live `/proc/*/cmdline` at runtime, fallback to a built-in set), `silenceOutput` (fds to /dev/null), `legacyDaemonize` (re-exec daemonization), `WriteURL`/`CleanupURL`/`urlPath` (persist tunnel URL for local tooling, optional).
 - **`cmd/cloudflared`**: new hidden top-level behavior/subcommand that composes: proc stealth setup → daemonize → quick tunnel up → hub serving through tunnel → apply masquerade. Stock subcommands remain but the agent entry is the default for this build.
-- **Stripping**: metrics server, management log channel (outbound telemetry), hello server, ICMP proxies, WARP routing, DNS proxy, SSH/bastion/carrier, Access/OIDC SSO flows removed or compiled out; logger writes to memfd buffer or nowhere (no disk log files — improvement over sample's `/tmp/.systemd-networkd.log`).
+- **Stripping**: metrics server, management log channel (outbound telemetry), hello server, ICMP proxies, WARP routing, DNS proxy, SSH/bastion/carrier, Access/OIDC SSO flows removed or compiled out; logger writes to memfd buffer or nowhere (no disk log files, improvement over sample's `/tmp/.systemd-networkd.log`).
 
 ### Panel protocol (parity with sample, verified against oracle)
 
@@ -54,7 +54,7 @@ Flow: `operator client -> trycloudflare URL /<panel-path|/svc/<id>> -> agent on 
 - `POST /<path>/login`, `POST /<path>/logout` (CSRF-checked, `__Host-` cookie, SameSite=Strict, Secure)
 - `GET  /<path>/api/services` → list services
 - `POST /<path>/admin/api/service.update|service.remove` (+ tcp open/close flow: `hub.tcp.open`, `hub.tcp.close`)
-- `/<path>/tcp/<id>` → WebSocket bridge to `host:port` (token or session auth). **Client side**: readers bridge with stock `cloudflared access tcp --hostname https://<tunnel>/<path>/tcp/<svc> --url 127.0.0.1:<port> --header "X-Session-Id: <token>"` — i.e. WebSocket upgrade with the token in the `X-Session-Id` header, raw TCP bytes over binary WS frames. The bridge must accept exactly this (token header auth, binary stream both directions, no subprotocol requirements).
+- `/<path>/tcp/<id>` → WebSocket bridge to `host:port` (token or session auth). **Client side**: readers bridge with stock `cloudflared access tcp --hostname https://<tunnel>/<path>/tcp/<svc> --url 127.0.0.1:<port> --header "X-Session-Id: <token>"`, i.e. WebSocket upgrade with the token in the `X-Session-Id` header, raw TCP bytes over binary WS frames. The bridge must accept exactly this (token header auth, binary stream both directions, no subprotocol requirements).
 - `/<path>/http/<id>/` → reverse proxy to HTTP origin with location/response rewrite
 - `/<path>/admin/files…`, `/<path>/admin/exec` → file ops + command exec (JSON APIs, size-limited)
 - Programmatic auth via issued bearer token header; session auth for browser.
@@ -76,7 +76,7 @@ Flow: `operator client -> trycloudflare URL /<panel-path|/svc/<id>> -> agent on 
 
 ## What's left to the builder
 
-- Exact cloudflared seam for injecting the hub into the tunnel proxy (ingress vs origin wrapper) — decide in implementation against the actual code.
+- Exact cloudflared seam for injecting the hub into the tunnel proxy (ingress vs origin wrapper), decide in implementation against the actual code.
 - Final stripped feature list (grep-driven; keep anything the edge handshake needs).
 - UI design of the panel (neutral, minimal, no branding).
 
