@@ -1,0 +1,110 @@
+//go:build linux
+
+package proc
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestIsMemfdFalseInTests(t *testing.T) {
+	if IsMemfd() {
+		t.Error("running from a normal binary, IsMemfd() = true")
+	}
+}
+
+func TestSelfDeleteRemovesOwnBinary(t *testing.T) {
+	if os.Getenv("CFDED_SELFDEL_CHILD") == "1" {
+		// Child: delete self, then exit.
+		if err := SelfDelete(); err != nil {
+			f, _ := os.CreateTemp("", "selfdel-err")
+			f.WriteString(err.Error())
+			f.Close()
+			os.Exit(3)
+		}
+		os.Exit(0)
+	}
+	// Parent: copy own test binary to temp, exec with marker.
+	src, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dst := t.TempDir() + "/selfdel-child"
+	if err := os.WriteFile(dst, data, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	code, err := runChild(dst, map[string]string{"CFDED_SELFDEL_CHILD": "1"})
+	if err != nil {
+		t.Fatalf("child: %v", err)
+	}
+	if code != 0 {
+		matches, _ := filepath.Glob(filepath.Join(os.TempDir(), "selfdel-err*"))
+		for _, m := range matches {
+			b, _ := os.ReadFile(m)
+			t.Logf("child err: %s", b)
+		}
+		t.Fatalf("child exit = %d, want 0", code)
+	}
+	if _, err := os.Stat(dst); !os.IsNotExist(err) {
+		t.Error("binary still exists after SelfDelete")
+	}
+}
+
+func TestPickPnameFallback(t *testing.T) {
+	// The fallback name must always be a plausible daemon name.
+	p := PickPname()
+	if p == "" {
+		t.Fatal("empty pname")
+	}
+	found := false
+	for _, c := range fallbackNames {
+		if p == c {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("PickPname() = %q, want one of fallbacks", p)
+	}
+}
+
+func TestApplySetsProcName(t *testing.T) {
+	want := "irbalance-test-name"
+	if err := Apply(want, nil); err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	comm, err := os.ReadFile("/proc/self/comm")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.TrimSpace(string(comm))
+	if len(want) > 15 {
+		want = want[:15]
+	}
+	if got != want {
+		t.Errorf("comm = %q, want %q", got, want)
+	}
+}
+
+func TestWriteURL(t *testing.T) {
+	p := t.TempDir() + "/u.url"
+	if err := WriteURL(p, "https://x.trycloudflare.com/abc"); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Errorf("perm = %o, want 600", info.Mode().Perm())
+	}
+	b, _ := os.ReadFile(p)
+	if !strings.HasPrefix(string(b), "https://x.trycloudflare.com/abc") {
+		t.Errorf("content = %q", b)
+	}
+}

@@ -1,0 +1,162 @@
+package servicehub
+
+import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+)
+
+func newTestHub(t *testing.T) (*Hub, *httptest.Server) {
+	t.Helper()
+	h := New(Config{
+		BasePath:    "testbase123",
+		SecretFile:  "",
+		TokenHeader: "X-Session-Id",
+		MaxBody:     1 << 20,
+	}, NewTestSecret(t), NewTestLogger())
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	return h, srv
+}
+
+func login(t *testing.T, srv *httptest.Server, client *http.Client) *http.Response {
+	t.Helper()
+	form := url.Values{"password": {"testpw"}}
+	resp, err := client.PostForm(srv.URL+"/testbase123/login", form)
+	if err != nil {
+		t.Fatalf("login: %v", err)
+	}
+	return resp
+}
+
+func TestLoginWrongPassword(t *testing.T) {
+	_, srv := newTestHub(t)
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	form := url.Values{"password": {"nope"}}
+	resp, err := client.PostForm(srv.URL+"/testbase123/login", form)
+	if err != nil {
+		t.Fatalf("login: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 401 {
+		t.Errorf("status = %d, want 401", resp.StatusCode)
+	}
+	for _, c := range resp.Cookies() {
+		if c.Name == "cfded" && c.Value != "" {
+			t.Error("cookie set on failed login")
+		}
+	}
+}
+
+func TestLoginSetsSignedCookieAndCSRF(t *testing.T) {
+	h, srv := newTestHub(t)
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp := login(t, srv, client)
+	resp.Body.Close()
+	if resp.StatusCode != 303 {
+		t.Errorf("status = %d, want 303 redirect", resp.StatusCode)
+	}
+	var session *http.Cookie
+	for _, c := range resp.Cookies() {
+		if c.Name == "cfded" && c.Value != "" {
+			session = c
+		}
+	}
+	if session == nil {
+		t.Fatal("no session cookie after login")
+	}
+	if !session.Secure || session.SameSite != http.SameSiteStrictMode {
+		t.Errorf("cookie flags: secure=%v same=%v", session.Secure, session.SameSite)
+	}
+
+	// Authenticated dashboard must render CSRF meta.
+	req, _ := http.NewRequest("GET", srv.URL+"/testbase123/", nil)
+	req.AddCookie(session)
+	resp2, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("dashboard: %v", err)
+	}
+	defer resp2.Body.Close()
+	body := readAll(t, resp2)
+	if resp2.StatusCode != 200 {
+		t.Errorf("dashboard status = %d", resp2.StatusCode)
+	}
+	csrf := extractMeta(t, body, "cfded-csrf")
+	if csrf == "" {
+		t.Fatal("no csrf meta in dashboard")
+	}
+	if !h.loggedIn(mustRequestWith(t, srv.URL+"/testbase123/", session)) {
+		t.Error("loggedIn returned false for valid session")
+	}
+}
+
+func TestCSRFRequiredOnPOST(t *testing.T) {
+	_, srv := newTestHub(t)
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp := login(t, srv, client)
+	var session *http.Cookie
+	for _, c := range resp.Cookies() {
+		if c.Name == "cfded" {
+			session = c
+		}
+	}
+	resp.Body.Close()
+	req, _ := http.NewRequest("POST", srv.URL+"/testbase123/logout", nil)
+	req.AddCookie(session)
+	resp2, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("post: %v", err)
+	}
+	defer resp2.Body.Close()
+	if resp2.StatusCode != 403 {
+		t.Errorf("POST without CSRF status = %d, want 403", resp2.StatusCode)
+	}
+}
+
+func TestUnknownPath404(t *testing.T) {
+	_, srv := newTestHub(t)
+	resp, err := http.Get(srv.URL + "/testbase123/nope")
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 404 {
+		t.Errorf("status = %d, want 404", resp.StatusCode)
+	}
+}
+
+func TestRateLimit(t *testing.T) {
+	_, srv := newTestHub(t)
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	form := url.Values{"password": {"nope"}}
+	var last int
+	for i := 0; i < 8; i++ {
+		resp, err := client.PostForm(srv.URL+"/testbase123/login", form)
+		if err != nil {
+			t.Fatalf("login %d: %v", i, err)
+		}
+		last = resp.StatusCode
+		resp.Body.Close()
+	}
+	if last != 429 {
+		t.Errorf("status after burst = %d, want 429", last)
+	}
+}
+
+func readBody(t interface {
+	Errorf(string, ...any)
+	Fatalf(string, ...any)
+}, resp *http.Response) []byte {
+	b, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read body: %v", err)
+	}
+	return b
+}
+
+func urlQueryEscape(s string) string {
+	return strings.ReplaceAll(url.QueryEscape(s), "+", "%20")
+}

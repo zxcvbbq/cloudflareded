@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="cfded-csrf" content="{{.CSRF}}">
+<meta name="cfded-base" content="{{.BasePath}}">
+<link rel="stylesheet" href="/{{.BasePath}}/assets/app.css">
+<script src="/{{.BasePath}}/assets/app.js" defer></script>
+<title>.</title>
+</head>
+<body>
+<header>
+  <span class="dot"></span>
+  <nav>
+    <a href="/{{.BasePath}}/">Connections</a>
+    <a href="/{{.BasePath}}/admin/files" class="active">Files</a>
+    <a href="/{{.BasePath}}/admin/exec">Exec</a>
+    <form method="post" action="/{{.BasePath}}/logout" class="inline">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <button type="submit" class="link">Sign out</button>
+    </form>
+  </nav>
+</header>
+<main>
+  <section class="card">
+    <div class="pathbar">
+      <input id="path-input" placeholder="/absolute/path" spellcheck="false">
+      <button id="go-btn" type="button">Go</button>
+      <button id="up-btn" type="button">Up</button>
+    </div>
+    <table id="file-table">
+      <thead><tr><th>Name</th><th>Size</th><th></th></tr></thead>
+      <tbody id="file-rows"></tbody>
+    </table>
+    <div class="filebar">
+      <input id="new-name" placeholder="new file / dir name">
+      <button id="mkfile-btn" type="button">Save as file</button>
+      <button id="mkdir-btn" type="button">Mkdir</button>
+      <textarea id="file-content" placeholder="file content"></textarea>
+    </div>
+  </section>
+</main>
+</body>
+</html>

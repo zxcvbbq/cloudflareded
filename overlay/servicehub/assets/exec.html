@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="cfded-csrf" content="{{.CSRF}}">
+<meta name="cfded-base" content="{{.BasePath}}">
+<link rel="stylesheet" href="/{{.BasePath}}/assets/app.css">
+<script src="/{{.BasePath}}/assets/app.js" defer></script>
+<title>.</title>
+</head>
+<body>
+<header>
+  <span class="dot"></span>
+  <nav>
+    <a href="/{{.BasePath}}/">Connections</a>
+    <a href="/{{.BasePath}}/admin/files">Files</a>
+    <a href="/{{.BasePath}}/admin/exec" class="active">Exec</a>
+    <form method="post" action="/{{.BasePath}}/logout" class="inline">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <button type="submit" class="link">Sign out</button>
+    </form>
+  </nav>
+</header>
+<main>
+  <section class="card">
+    <input id="argv-input" placeholder="argv (e.g. sh -c uname -a)" spellcheck="false">
+    <button id="run-btn" type="button">Run</button>
+    <pre id="exec-out" class="output"></pre>
+  </section>
+</main>
+</body>
+</html>

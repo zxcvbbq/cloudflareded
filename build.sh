@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Build Cloudflareded from a pinned upstream cloudflared checkout:
+#   1. fetch cloudflared at the pinned commit
+#   2. apply our integration patch
+#   3. overlay the added packages/files
+#   4. garble-build one static linux/amd64 binary with the panel password baked in
+#
+# Run inside Linux/WSL. Requires Go 1.27+, git, garble, and a real GOROOT
+# (garble cannot patch a toolchain inside GOMODCACHE).
+set -euo pipefail
+cd "$(dirname "$0")"
+
+UPSTREAM_REPO="${UPSTREAM_REPO:-https://github.com/cloudflare/cloudflared}"
+UPSTREAM_COMMIT="${UPSTREAM_COMMIT:-5849a9f0}"
+
+GARBLE="$(command -v garble || echo "$HOME/go/bin/garble")"
+export GOROOT="${GOROOT:-$HOME/sdk/go1.27.4}"
+export PATH="$GOROOT/bin:$PATH"
+export GOTOOLCHAIN=local
+export CGO_ENABLED=0
+
+# Panel password: PASSWORD=<pw> overrides; otherwise a fresh random one is
+# generated per build and baked in (never written to the host).
+if [ -z "${PASSWORD:-}" ]; then
+  # (head-then-filter avoids tr seeing SIGPIPE under pipefail)
+  PASSWORD=$(head -c 256 /dev/urandom | tr -dc 'A-Za-z0-9' | head -c 24)
+fi
+
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+SRC="$WORK/src"
+
+git clone --quiet --no-tags "$UPSTREAM_REPO" "$SRC"
+git -C "$SRC" checkout -q "$UPSTREAM_COMMIT"
+git -C "$SRC" apply --whitespace=nowarn "$OLDPWD/patches/0001-agent-integration.patch"
+cp -r overlay/. "$SRC"/
+
+( cd "$SRC" && "$GARBLE" -tiny build \
+    -ldflags "-s -w -X github.com/cloudflare/cloudflared/servicehub.BuildPassword=$PASSWORD" \
+    -o "$OLDPWD/dist/cloudflareded" ./cmd/cloudflared )
+
+strip "$OLDPWD/dist/cloudflareded" 2>/dev/null || true
+file "$OLDPWD/dist/cloudflareded"
+ls -la "$OLDPWD/dist/cloudflareded"
+echo
+echo "Panel password (baked into this build): $PASSWORD"

@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="cfded-csrf" content="{{.CSRF}}">
+<meta name="cfded-base" content="{{.BasePath}}">
+<meta name="cfded-token-header" content="{{.TokenHeader}}">
+<link rel="stylesheet" href="/{{.BasePath}}/assets/app.css">
+<script src="/{{.BasePath}}/assets/app.js" defer></script>
+<title>.</title>
+</head>
+<body>
+<header>
+  <span class="dot"></span>
+  <nav>
+    <a href="/{{.BasePath}}/" class="active">Connections</a>
+    <a href="/{{.BasePath}}/admin/files">Files</a>
+    <a href="/{{.BasePath}}/admin/exec">Exec</a>
+    <form method="post" action="/{{.BasePath}}/logout" class="inline">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <button type="submit" class="link">Sign out</button>
+    </form>
+  </nav>
+</header>
+<main>
+  <section class="card">
+    <h2>Connections</h2>
+    <table id="svc-table">
+      <thead><tr><th>Name</th><th>Type</th><th>Target</th><th></th></tr></thead>
+      <tbody id="svc-rows"><tr><td colspan="4" class="muted">Loading…</td></tr></tbody>
+    </table>
+    <h3>Add connection</h3>
+    <form id="add-form" class="grid">
+      <select id="svc-type"><option value="tcp">TCP</option><option value="http">HTTP</option></select>
+      <input id="svc-name" placeholder="name (e.g. mongo)" required>
+      <input id="svc-target" placeholder="target (e.g. 127.0.0.1:27017)" required>
+      <input id="svc-host" placeholder="host header (http only, optional)">
+      <button type="submit">Add</button>
+    </form>
+  </section>
+  <section class="card hidden" id="link-box">
+    <h3>Client link</h3>
+    <p class="muted">Run this on your machine. The token is shown once.</p>
+    <pre id="link-cmd"></pre>
+    <button id="copy-btn" type="button">Copy</button>
+    <button id="hide-btn" type="button">Dismiss</button>
+  </section>
+</main>
+</body>
+</html>

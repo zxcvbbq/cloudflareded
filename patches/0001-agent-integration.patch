@@ -1,0 +1,323 @@
+diff --git a/cmd/cloudflared/main.go b/cmd/cloudflared/main.go
+index e6ce73fe..c070dff7 100644
+--- a/cmd/cloudflared/main.go
++++ b/cmd/cloudflared/main.go
+@@ -6,18 +6,11 @@ import (
+ 	"strings"
+ 	"time"
+ 
+-	"github.com/getsentry/sentry-go"
+ 	"github.com/urfave/cli/v2"
+ 	"go.uber.org/automaxprocs/maxprocs"
+ 
+-	"github.com/cloudflare/cloudflared/cmd/cloudflared/access"
+ 	"github.com/cloudflare/cloudflared/cmd/cloudflared/cliutil"
+-	cfdflags "github.com/cloudflare/cloudflared/cmd/cloudflared/flags"
+-	"github.com/cloudflare/cloudflared/cmd/cloudflared/management"
+-	"github.com/cloudflare/cloudflared/cmd/cloudflared/proxydns"
+-	"github.com/cloudflare/cloudflared/cmd/cloudflared/tail"
+ 	"github.com/cloudflare/cloudflared/cmd/cloudflared/tunnel"
+-	"github.com/cloudflare/cloudflared/cmd/cloudflared/updater"
+ 	"github.com/cloudflare/cloudflared/config"
+ 	"github.com/cloudflare/cloudflared/logger"
+ 	"github.com/cloudflare/cloudflared/metrics"
+@@ -87,48 +80,13 @@ func main() {
+ 	app.Commands = commands(cli.ShowVersion)
+ 
+ 	tunnel.Init(bInfo, graceShutdownC) // we need this to support the tunnel sub command...
+-	access.Init(graceShutdownC, Version)
+-	updater.Init(bInfo)
+ 	tracing.Init(Version)
+ 	token.Init(Version)
+-	tail.Init(bInfo)
+-	management.Init(bInfo)
+ 	runApp(app, graceShutdownC)
+ }
+ 
+ func commands(version func(c *cli.Context)) []*cli.Command {
+ 	cmds := []*cli.Command{
+-		{
+-			Name:   "update",
+-			Action: cliutil.ConfiguredAction(updater.Update),
+-			Usage:  "Update the agent if a new version exists",
+-			Flags: []cli.Flag{
+-				&cli.BoolFlag{
+-					Name:  "beta",
+-					Usage: "specify if you wish to update to the latest beta version",
+-				},
+-				&cli.BoolFlag{
+-					Name:   cfdflags.Force,
+-					Usage:  "specify if you wish to force an upgrade to the latest version regardless of the current version",
+-					Hidden: true,
+-				},
+-				&cli.BoolFlag{
+-					Name:   "staging",
+-					Usage:  "specify if you wish to use the staging url for updating",
+-					Hidden: true,
+-				},
+-				&cli.StringFlag{
+-					Name:   "version",
+-					Usage:  "specify a version you wish to upgrade or downgrade to",
+-					Hidden: false,
+-				},
+-			},
+-			Description: `Looks for a new version on the official download server.
+-If a new version exists, updates the agent binary and quits.
+-Otherwise, does nothing.
+-
+-To determine if an update happened in a script, check for error code 11.`,
+-		},
+ 		{
+ 			Name: "version",
+ 			Action: func(c *cli.Context) (err error) {
+@@ -150,17 +108,13 @@ To determine if an update happened in a script, check for error code 11.`,
+ 			},
+ 		},
+ 	}
++	cmds = append(cmds, tunnel.AgentCommand())
+ 	cmds = append(cmds, tunnel.Commands()...)
+-	cmds = append(cmds, proxydns.Command()) // removed feature, only here for error message
+-	cmds = append(cmds, access.Commands()...)
+-	cmds = append(cmds, tail.Command())
+-	cmds = append(cmds, management.Command())
+ 	return cmds
+ }
+ 
+ func flags() []cli.Flag {
+-	flags := tunnel.Flags()
+-	return append(flags, access.Flags()...)
++	return tunnel.Flags()
+ }
+ 
+ func isEmptyInvocation(c *cli.Context) bool {
+@@ -172,28 +126,11 @@ func action(graceShutdownC chan struct{}) cli.ActionFunc {
+ 		if isEmptyInvocation(c) {
+ 			return handleServiceMode(c, graceShutdownC)
+ 		}
+-		func() {
+-			defer sentry.Recover()
+-			err = tunnel.TunnelCommand(c)
+-		}()
+-		if err != nil {
+-			captureError(err)
+-		}
++		err = tunnel.TunnelCommand(c)
+ 		return err
+ 	})
+ }
+ 
+-// In order to keep the amount of noise sent to Sentry low, typical network errors can be filtered out here by a substring match.
+-func captureError(err error) {
+-	errorMessage := err.Error()
+-	for _, ignoredErrorMessage := range ignoredErrors {
+-		if strings.Contains(errorMessage, ignoredErrorMessage) {
+-			return
+-		}
+-	}
+-	sentry.CaptureException(err)
+-}
+-
+ // cloudflared was started without any flags
+ func handleServiceMode(c *cli.Context, shutdownC chan struct{}) error {
+ 	log := logger.CreateLoggerFromContext(c, logger.DisableTerminalLog)
+diff --git a/cmd/cloudflared/tunnel/cmd.go b/cmd/cloudflared/tunnel/cmd.go
+index 76a6eae5..322d6352 100644
+--- a/cmd/cloudflared/tunnel/cmd.go
++++ b/cmd/cloudflared/tunnel/cmd.go
+@@ -12,8 +12,6 @@ import (
+ 	"time"
+ 
+ 	"github.com/coreos/go-systemd/v22/daemon"
+-	"github.com/facebookgo/grace/gracenet"
+-	"github.com/getsentry/sentry-go"
+ 	"github.com/mitchellh/go-homedir"
+ 	"github.com/pkg/errors"
+ 	"github.com/rs/zerolog"
+@@ -29,23 +27,18 @@ import (
+ 	"github.com/cloudflare/cloudflared/connection"
+ 	"github.com/cloudflare/cloudflared/credentials"
+ 	"github.com/cloudflare/cloudflared/diagnostic"
+-	"github.com/cloudflare/cloudflared/edgediscovery"
+ 	"github.com/cloudflare/cloudflared/ingress"
+-	"github.com/cloudflare/cloudflared/logger"
+-	"github.com/cloudflare/cloudflared/management"
+ 	"github.com/cloudflare/cloudflared/metrics"
+ 	"github.com/cloudflare/cloudflared/orchestration"
+ 	"github.com/cloudflare/cloudflared/prechecks"
+ 	"github.com/cloudflare/cloudflared/signal"
+ 	"github.com/cloudflare/cloudflared/supervisor"
+ 	"github.com/cloudflare/cloudflared/tlsconfig"
+-	"github.com/cloudflare/cloudflared/tunnelstate"
+ 	"github.com/cloudflare/cloudflared/validation"
+ )
+ 
+ const (
+ 	//nolint:gosec // This is the Sentry DSN for cloudflared which is safe to be public
+-	sentryDSN = "https://56a9c9fa5c364ab28f34b14f35ea0f1b:3e8827f6f9f740738eb11138f7bebb68@sentry.io/189878"
+ 
+ 	LogFieldExpandedPath        = "expandedPath"
+ 	LogFieldPIDPathname         = "pidPathname"
+@@ -325,15 +318,8 @@ func StartServer(
+ 	namedTunnel *connection.TunnelProperties,
+ 	log *zerolog.Logger,
+ ) error {
+-	err := sentry.Init(sentry.ClientOptions{
+-		Dsn:     sentryDSN,
+-		Release: c.App.Version,
+-	})
+-	if err != nil {
+-		return err
+-	}
++	// Telemetry removed: no crash reporting.
+ 	var wg sync.WaitGroup
+-	listeners := gracenet.Net{}
+ 	errC := make(chan error)
+ 
+ 	// Only log for locally configured tunnels (Token is blank).
+@@ -391,14 +377,7 @@ func StartServer(
+ 		go writePidFile(connectedSignal, c.String("pidfile"), log)
+ 	}
+ 
+-	wg.Add(1)
+-	go func() {
+-		defer wg.Done()
+-		autoupdater := updater.NewAutoUpdater(
+-			c.Bool(cfdflags.NoAutoUpdate), c.Duration(cfdflags.AutoUpdateFreq), &listeners, log,
+-		)
+-		errC <- autoupdater.Run(ctx)
+-	}()
++	// Auto-updater removed: the agent never self-updates.
+ 
+ 	if namedTunnel == nil {
+ 		return fmt.Errorf("namedTunnel is nil")
+@@ -416,7 +395,6 @@ func StartServer(
+ 		log.Err(err).Msg("Couldn't start tunnel")
+ 		return err
+ 	}
+-	connectorID := tunnelConfig.ClientConfig.ConnectorID
+ 	precheckReports := diagnostic.NewPrecheckReportStore()
+ 
+ 	// Run connectivity pre-checks for cloudflared. This runs in a separate
+@@ -434,36 +412,12 @@ func StartServer(
+ 		tunnelConfig.ICMPRouterServer = nil
+ 	}
+ 
+-	serviceIP := c.String("service-op-ip")
+-	if edgeAddrs, err := edgediscovery.ResolveEdge(log, tunnelConfig.Region, tunnelConfig.EdgeIPVersion); err == nil {
+-		if serviceAddr, err := edgeAddrs.GetAddrForRPC(); err == nil {
+-			serviceIP = serviceAddr.TCP.String()
+-		}
+-	}
+-
+-	isFEDEndpoint := namedTunnel.Credentials.Endpoint == credentials.FedEndpoint
+-	var managementHostname string
+-	if isFEDEndpoint {
+-		managementHostname = credentials.FedRampHostname
+-	} else {
+-		managementHostname = c.String(cfdflags.ManagementHostname)
+-	}
+-
+-	mgmt := management.New(
+-		managementHostname,
+-		c.Bool("management-diagnostics"),
+-		serviceIP,
+-		connectorID,
+-		c.String(cfdflags.ConnectorLabel),
+-		logger.ManagementLogger.Log,
+-		logger.ManagementLogger,
+-	)
+-	internalRules := []ingress.Rule{ingress.NewManagementRule(mgmt)}
++	// Management/remote-log channel removed: no outbound telemetry.
+ 	orchestrator, err := orchestration.NewOrchestratorWithHTTPRequestAuthorizer(
+ 		ctx,
+ 		orchestratorConfig,
+ 		tunnelConfig.Tags,
+-		internalRules,
++		[]ingress.Rule{},
+ 		namedTunnel.QuickTunnelAuthorizer,
+ 		tunnelConfig.Log,
+ 	)
+@@ -471,48 +425,8 @@ func StartServer(
+ 		return err
+ 	}
+ 
+-	metricsListener, err := metrics.CreateMetricsListener(&listeners, c.String("metrics"))
+-	if err != nil {
+-		log.Err(err).Msg("Error opening metrics server listener")
+-		return errors.Wrap(err, "Error opening metrics server listener")
+-	}
+-
+-	defer func() { _ = metricsListener.Close() }()
+-	wg.Add(1)
+-
+-	go func() {
+-		defer wg.Done()
+-		tracker := tunnelstate.NewConnTracker(log)
+-		observer.RegisterSink(tracker)
+-
+-		ipv4, ipv6, err := determineICMPSources(c, log)
+-		sources := make([]string, 0)
+-		if err == nil {
+-			sources = append(sources, ipv4.String())
+-			sources = append(sources, ipv6.String())
+-		}
+-
+-		readinessServer := metrics.NewReadyServer(connectorID, tracker)
+-		cliFlags := nonSecretCliFlags(log, c, nonSecretFlagsList)
+-		diagnosticHandler := diagnostic.NewDiagnosticHandler(
+-			log,
+-			0,
+-			diagnostic.NewSystemCollectorImpl(buildInfo.CloudflaredVersion),
+-			tunnelConfig.NamedTunnel.Credentials.TunnelID,
+-			connectorID,
+-			tracker,
+-			cliFlags,
+-			sources,
+-			diagnostic.WithPrecheckReportStore(precheckReports),
+-		)
+-		metricsConfig := metrics.Config{
+-			ReadyServer:         readinessServer,
+-			DiagnosticHandler:   diagnosticHandler,
+-			QuickTunnelHostname: namedTunnel.QuickTunnelUrl,
+-			Orchestrator:        orchestrator,
+-		}
+-		errC <- metrics.ServeMetrics(metricsListener, ctx, metricsConfig, log)
+-	}()
++	// Metrics/readiness/diagnostics server removed: the agent listens on
++	// no local ports beyond the hub's loopback origin.
+ 
+ 	wg.Add(1)
+ 	go func() {
+diff --git a/cmd/cloudflared/tunnel/configuration.go b/cmd/cloudflared/tunnel/configuration.go
+index 540ca4f0..3d967abd 100644
+--- a/cmd/cloudflared/tunnel/configuration.go
++++ b/cmd/cloudflared/tunnel/configuration.go
+@@ -149,7 +149,13 @@ func prepareTunnelConfig(
+ 	tags = append(tags, pogs.Tag{Name: "ID", Value: clientConfig.ConnectorID.String()})
+ 
+ 	cfg := config.GetConfiguration()
+-	ingressRules, err := ingress.ParseIngressFromConfigAndCLI(cfg, c, log)
++	var ingressRules ingress.Ingress
++	if ingressOverride != nil {
++		// Agent mode: the hub is the single origin.
++		ingressRules, err = ingressOverride(c, log)
++	} else {
++		ingressRules, err = ingress.ParseIngressFromConfigAndCLI(cfg, c, log)
++	}
+ 	if err != nil {
+ 		return nil, nil, err
+ 	}
+diff --git a/cmd/cloudflared/tunnel/quick_tunnel.go b/cmd/cloudflared/tunnel/quick_tunnel.go
+index 8c61df66..24015382 100644
+--- a/cmd/cloudflared/tunnel/quick_tunnel.go
++++ b/cmd/cloudflared/tunnel/quick_tunnel.go
+@@ -212,6 +212,9 @@ func RunQuickTunnel(sc *subcommandContext) error {
+ 	}
+ 
+ 	quickTunnelURL := normalizeQuickTunnelURL(data.Result.Hostname)
++	if quickTunnelURLHook != nil {
++		quickTunnelURLHook(quickTunnelURL)
++	}
+ 	cliutil.LogTable(sc.log, quickTunnelStartupLines(isProtected, quickTunnelURL, localOrigin, recipientPolicy))
+ 
+ 	// Override the number of connections used. Quick tunnels shouldn't be used for production usage,

