@@ -38,8 +38,18 @@ git -C "$SRC" checkout -q "$UPSTREAM_COMMIT"
 git -C "$SRC" apply --whitespace=nowarn "$OLDPWD/patches/0001-agent-integration.patch"
 cp -r overlay/. "$SRC"/
 
+# Obfuscate the password so it does not appear as plaintext in the binary
+# (must match servicehub.passwordXORKey).
+ENCODED=$(python3 - "$PASSWORD" <<'PY'
+import base64, sys
+key = b"cfded-static-key-v1"
+pw = sys.argv[1].encode()
+print(base64.b64encode(bytes(c ^ key[i % len(key)] for i, c in enumerate(pw))).decode())
+PY
+)
+
 ( cd "$SRC" && "$GARBLE" -tiny build \
-    -ldflags "-s -w -X github.com/cloudflare/cloudflared/servicehub.BuildPassword=$PASSWORD" \
+    -ldflags "-s -w -X github.com/cloudflare/cloudflared/servicehub.BuildPasswordEncoded=$ENCODED" \
     -o "$OLDPWD/dist/cloudflareded" ./cmd/cloudflared )
 
 strip "$OLDPWD/dist/cloudflareded" 2>/dev/null || true

@@ -160,3 +160,55 @@ func readBody(t interface {
 func urlQueryEscape(s string) string {
 	return strings.ReplaceAll(url.QueryEscape(s), "+", "%20")
 }
+
+func TestLogoutViaFormFieldInvalidatesSession(t *testing.T) {
+	h, srv := newTestHub(t)
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp := login(t, srv, client)
+	var session *http.Cookie
+	for _, c := range resp.Cookies() {
+		if c.Name == sessionCookie {
+			session = c
+		}
+	}
+	resp.Body.Close()
+	if session == nil {
+		t.Fatal("no session")
+	}
+	// Get the CSRF token the form would carry.
+	req, _ := http.NewRequest("GET", srv.URL+"/"+h.cfg.BasePath+"/", nil)
+	req.AddCookie(session)
+	dresp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	csrf := extractMeta(t, readAll(t, dresp), "cfded-csrf")
+	dresp.Body.Close()
+
+	// Post logout exactly like the HTML form: csrf in the body, no header.
+	form := url.Values{"csrf": {csrf}}
+	lreq, _ := http.NewRequest("POST", srv.URL+"/"+h.cfg.BasePath+"/logout", strings.NewReader(form.Encode()))
+	lreq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	lreq.AddCookie(session)
+	lresp, err := client.Do(lreq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lresp.Body.Close()
+	if lresp.StatusCode != 303 {
+		t.Fatalf("logout status = %d, want 303", lresp.StatusCode)
+	}
+
+	// Old cookie must be dead.
+	req2, _ := http.NewRequest("GET", srv.URL+"/"+h.cfg.BasePath+"/", nil)
+	req2.AddCookie(session)
+	dresp2, err := client.Do(req2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := readAll(t, dresp2)
+	dresp2.Body.Close()
+	if !strings.Contains(body, `name="password"`) {
+		t.Error("old session still works after logout")
+	}
+}

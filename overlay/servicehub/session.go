@@ -111,12 +111,23 @@ func (h *Hub) setSessionCookie(w http.ResponseWriter, value string) {
 	})
 }
 
-// csrfValid checks the CSRF header for state-changing requests.
+// csrfValid checks the CSRF token for state-changing requests. The token
+// arrives either as a header (fetch-based panel calls) or as a form field
+// (plain HTML forms such as sign-out).
 func (h *Hub) csrfValid(r *http.Request, sess *session) bool {
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
 		return true
 	}
-	return sess != nil && subtleEquals(r.Header.Get(csrfHeader), sess.csrf)
+	if sess == nil {
+		return false
+	}
+	if tok := r.Header.Get(csrfHeader); tok != "" {
+		return subtleEquals(tok, sess.csrf)
+	}
+	if tok := r.FormValue("csrf"); tok != "" {
+		return subtleEquals(tok, sess.csrf)
+	}
+	return false
 }
 
 func subtleEquals(a, b string) bool {

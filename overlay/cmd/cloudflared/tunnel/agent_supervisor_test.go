@@ -67,3 +67,23 @@ func TestSupervisorRerunsAfterCleanReturn(t *testing.T) {
 		t.Fatalf("calls = %d, want >= 2 (reconnected)", calls)
 	}
 }
+
+func TestSupervisorSurvivesPanic(t *testing.T) {
+	old := supervisorBackoffBase
+	supervisorBackoffBase = time.Millisecond
+	t.Cleanup(func() { supervisorBackoffBase = old })
+
+	calls := 0
+	stop := make(chan struct{})
+	go func() { time.Sleep(200 * time.Millisecond); close(stop) }()
+	superviseTunnel(func() error {
+		calls++
+		if calls == 1 {
+			panic("boom")
+		}
+		return nil
+	}, stop)
+	if calls < 2 {
+		t.Fatalf("calls = %d, agent did not survive panic", calls)
+	}
+}

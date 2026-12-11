@@ -236,9 +236,6 @@
   var argvInput = document.getElementById("argv-input");
   if (argvInput) {
     var out = document.getElementById("exec-out");
-    var histKey = "cfded-exec-history";
-    var history = [];
-    try { history = JSON.parse(sessionStorage.getItem(histKey) || "[]"); } catch (e) {}
 
     function appendOut(text) {
       out.textContent += text + "\n";
@@ -248,8 +245,6 @@
     document.getElementById("run-btn").addEventListener("click", function () {
       var line = argvInput.value.trim();
       if (!line) return;
-      history.push(line);
-      try { sessionStorage.setItem(histKey, JSON.stringify(history.slice(-20))); } catch (e) {}
       var parts = line.match(/(?:[^\s"]+|"[^"]*")+/g).map(function (s) {
         return s.replace(/^"|"$/g, "");
       });

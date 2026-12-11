@@ -44,6 +44,10 @@ func (h *Hub) serveHTTPProxy(w http.ResponseWriter, r *http.Request, svcID strin
 			pr.Out.URL.RawPath = r.URL.RawPath
 			pr.Out.Host = r.Host
 			pr.Out.Header.Set("Accept-Encoding", "")
+			// Never hand panel credentials to a proxied application.
+			pr.Out.Header.Del(h.cfg.TokenHeader)
+			pr.Out.Header.Del(csrfHeader)
+			stripCookie(pr.Out.Header, sessionCookie)
 			stripHopByHop(pr.Out.Header)
 		},
 		ModifyResponse: func(resp *http.Response) error {
@@ -59,6 +63,31 @@ func (h *Hub) serveHTTPProxy(w http.ResponseWriter, r *http.Request, svcID strin
 var hopByHopHeaders = []string{
 	"Connection", "Proxy-Connection", "Keep-Alive", "Proxy-Authenticate",
 	"Proxy-Authorization", "Te", "Trailer", "Transfer-Encoding", "Upgrade",
+}
+
+// stripCookie removes one named cookie from the Cookie header and keeps the
+// application's own cookies intact.
+func stripCookie(h http.Header, name string) {
+	raw := h.Get("Cookie")
+	if raw == "" {
+		return
+	}
+	kept := make([]string, 0, 4)
+	for _, part := range strings.Split(raw, ";") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		if k, _, _ := strings.Cut(part, "="); k == name {
+			continue
+		}
+		kept = append(kept, part)
+	}
+	if len(kept) == 0 {
+		h.Del("Cookie")
+		return
+	}
+	h.Set("Cookie", strings.Join(kept, "; "))
 }
 
 func stripHopByHop(h http.Header) {

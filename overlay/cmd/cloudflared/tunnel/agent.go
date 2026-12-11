@@ -2,6 +2,7 @@ package tunnel
 
 import (
 	"errors"
+	"fmt"
 	"net/url"
 	"os"
 	"strings"
@@ -80,7 +81,7 @@ func runAgent(c *cli.Context) error {
 	// Password precedence: build-time (ldflags) > env var. A password is
 	// always available in this build, so the secret file stores only the
 	// panel path.
-	password := servicehub.BuildPassword
+	password := servicehub.Password()
 	if password == "" {
 		password = os.Getenv(passwordEnvName)
 	}
@@ -143,9 +144,19 @@ func runAgent(c *cli.Context) error {
 	if err != nil {
 		return err
 	}
+	// The status file exists only while the tunnel is up: clear any stale
+	// copy from a previous run, and remove it on exit.
+	_ = os.Remove(statusFile)
+	defer os.Remove(statusFile)
+
 	// Keep the tunnel alive: re-provision on failure or disconnect, forever,
-	// until the process is signalled.
-	superviseTunnel(func() error { return RunQuickTunnel(sc) }, graceShutdownC)
+	// until the process is signalled. Between rounds the status file is
+	// removed so its presence means "tunnel is up".
+	superviseTunnel(func() error {
+		err := RunQuickTunnel(sc)
+		_ = os.Remove(statusFile)
+		return err
+	}, graceShutdownC)
 	return nil
 }
 
@@ -161,7 +172,7 @@ var supervisorBackoffBase = 2 * time.Second
 func superviseTunnel(run func() error, stop <-chan struct{}) {
 	backoff := supervisorBackoffBase
 	for {
-		err := run()
+		err := runSafely(run)
 		select {
 		case <-stop:
 			return
@@ -182,6 +193,17 @@ func superviseTunnel(run func() error, stop <-chan struct{}) {
 			backoff = 5 * time.Minute
 		}
 	}
+}
+
+// runSafely executes one supervisor round, converting a panic into an error
+// so a single bad round cannot kill the agent.
+func runSafely(run func() error) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("agent round panicked: %v", r)
+		}
+	}()
+	return run()
 }
 
 // agentStatusFilePath returns the hidden, benign-named status file: tunnel

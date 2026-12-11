@@ -1,6 +1,7 @@
 package servicehub
 
 import (
+	"io"
 	"encoding/base64"
 	"net/http"
 	"os"
@@ -104,9 +105,20 @@ func (h *Hub) fileRead(w http.ResponseWriter, r *http.Request) {
 	if p == "" {
 		return
 	}
-	data, err := os.ReadFile(p)
+	f, err := os.Open(p)
 	if err != nil {
 		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	defer f.Close()
+	// Cap memory: read at most MaxBody+1 bytes to detect oversize.
+	data, err := io.ReadAll(io.LimitReader(f, h.cfg.MaxBody+1))
+	if err != nil {
+		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if int64(len(data)) > h.cfg.MaxBody {
+		h.writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "file exceeds read limit"})
 		return
 	}
 	h.writeJSON(w, http.StatusOK, map[string]any{
@@ -138,11 +150,52 @@ func (h *Hub) fileWrite(w http.ResponseWriter, r *http.Request) {
 		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	if err := os.WriteFile(c, data, 0o600); err != nil {
+	if err := writeFileAtomic(c, data); err != nil {
 		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
 	h.writeJSON(w, http.StatusOK, map[string]any{"ok": true, "path": c})
+}
+
+// writeFileAtomic writes via a temp file in the same directory and renames,
+// so a failed or interrupted write never truncates the previous contents.
+// The original file mode is preserved.
+func writeFileAtomic(path string, data []byte) error {
+	mode := os.FileMode(0o600)
+	if info, err := os.Stat(path); err == nil {
+		mode = info.Mode().Perm()
+	}
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	cleanup := func() { _ = os.Remove(tmpName) }
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		cleanup()
+		return err
+	}
+	if err := tmp.Chmod(mode); err != nil {
+		tmp.Close()
+		cleanup()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		cleanup()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		cleanup()
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		cleanup()
+		return err
+	}
+	return nil
 }
 
 func (h *Hub) fileMkdir(w http.ResponseWriter, r *http.Request) {

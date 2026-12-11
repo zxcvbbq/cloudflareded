@@ -108,10 +108,21 @@ func SilenceOutput() error {
 	return nil
 }
 
+// Harden disables core dumps so a crash cannot write process memory
+// (tokens, sessions) to disk.
+func Harden() error {
+	limit := unix.Rlimit{Cur: 0, Max: 0}
+	return unix.Setrlimit(unix.RLIMIT_CORE, &limit)
+}
+
 // WriteStatusFile persists the deploy info (password + tunnel link) at path
 // with 0600. The path is chosen by the caller to be hidden and benign.
 func WriteStatusFile(path, value string) error {
-	return os.WriteFile(path, []byte(value+"\n"), 0o600)
+	if !strings.HasSuffix(value, "\n") {
+		value += "\n"
+	}
+	_ = os.Remove(path) // recreate so 0600 always applies
+	return os.WriteFile(path, []byte(value), 0o600)
 }
 
 // WriteURL persists value at path with 0600, one line.

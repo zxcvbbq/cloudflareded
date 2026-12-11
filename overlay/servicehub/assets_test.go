@@ -81,3 +81,11 @@ func TestDashboardRendersTokenHeader(t *testing.T) {
 		t.Errorf("dashboard missing token-header meta:\n%s", body[:min(400, len(body))])
 	}
 }
+
+func TestNoBrowserStorageOfCommands(t *testing.T) {
+	for name, content := range assetSources() {
+		if strings.Contains(content, "sessionStorage") || strings.Contains(content, "localStorage") {
+			t.Errorf("asset %s persists data in browser storage", name)
+		}
+	}
+}

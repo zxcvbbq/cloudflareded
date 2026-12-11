@@ -33,9 +33,10 @@ func (h *Hub) handleExec(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cmd := exec.Command(req.Argv[0], req.Argv[1:]...)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
+	stdout := &cappedBuffer{max: h.cfg.MaxBody}
+	stderr := &cappedBuffer{max: h.cfg.MaxBody}
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
 	timer := time.AfterFunc(execTimeout, func() {
 		if cmd.Process != nil {
 			cmd.Process.Kill()
@@ -49,20 +50,38 @@ func (h *Hub) handleExec(w http.ResponseWriter, r *http.Request) {
 		if errors.As(err, &ee) {
 			exit = ee.ExitCode()
 		} else {
-			stderr.WriteString(err.Error())
+			stderr.Write([]byte(err.Error()))
 			exit = 127
 		}
 	}
 	h.writeJSON(w, http.StatusOK, map[string]any{
-		"stdout_b64": base64.StdEncoding.EncodeToString(capOut(stdout.Bytes(), h.cfg.MaxBody)),
-		"stderr_b64": base64.StdEncoding.EncodeToString(capOut(stderr.Bytes(), h.cfg.MaxBody)),
+		"stdout_b64": base64.StdEncoding.EncodeToString(stdout.Bytes()),
+		"stderr_b64": base64.StdEncoding.EncodeToString(stderr.Bytes()),
 		"exit_code":  exit,
+		"truncated":  stdout.truncated || stderr.truncated,
 	})
 }
 
-func capOut(b []byte, max int64) []byte {
-	if int64(len(b)) > max {
-		return b[:max]
-	}
-	return b
+// cappedBuffer keeps at most max bytes and discards the rest, so a verbose
+// command cannot exhaust the agent's memory.
+type cappedBuffer struct {
+	buf       bytes.Buffer
+	max       int64
+	truncated bool
 }
+
+func (c *cappedBuffer) Write(p []byte) (int, error) {
+	n := len(p)
+	if room := c.max - int64(c.buf.Len()); room > 0 {
+		if int64(len(p)) > room {
+			c.truncated = true
+			p = p[:room]
+		}
+		c.buf.Write(p)
+	} else if len(p) > 0 {
+		c.truncated = true
+	}
+	return n, nil
+}
+
+func (c *cappedBuffer) Bytes() []byte { return c.buf.Bytes() }

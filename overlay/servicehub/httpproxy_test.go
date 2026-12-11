@@ -120,3 +120,69 @@ func TestHTTPProxyNoBasePathLeak(t *testing.T) {
 		}
 	}
 }
+
+func TestHTTPProxyStripsPanelCredentials(t *testing.T) {
+	var gotCookie, gotToken, gotCSRF, gotAppCookie string
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotCookie = r.Header.Get("Cookie")
+		gotToken = r.Header.Get("X-Session-Id")
+		gotCSRF = r.Header.Get("X-Cfded-CSRF")
+		gotAppCookie = cookieNamed(r, "app_sid")
+		w.WriteHeader(200)
+	}))
+	t.Cleanup(origin.Close)
+	ou, _ := url.Parse(origin.URL)
+
+	h, srv := newTestHub(t)
+	svc, token, err := h.AddHTTP("web", "http://"+ou.Host)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Admin session cookie + service token + CSRF, plus an app cookie that
+	// must survive for the proxied application.
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	lresp := login(t, srv, client)
+	var session *http.Cookie
+	for _, c := range lresp.Cookies() {
+		if c.Name == sessionCookie {
+			session = c
+		}
+	}
+	lresp.Body.Close()
+
+	req, _ := http.NewRequest("GET", srv.URL+"/"+h.cfg.BasePath+"/http/"+svc.ID+"/", nil)
+	req.AddCookie(session)
+	req.AddCookie(&http.Cookie{Name: "app_sid", Value: "app-value"})
+	req.Header.Set(h.cfg.TokenHeader, token)
+	req.Header.Set(csrfHeader, "whatever")
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("proxy status = %d", resp.StatusCode)
+	}
+
+	if strings.Contains(gotCookie, sessionCookie+"=") {
+		t.Errorf("session cookie forwarded to origin: %q", gotCookie)
+	}
+	if gotToken != "" {
+		t.Errorf("service token forwarded to origin: %q", gotToken)
+	}
+	if gotCSRF != "" {
+		t.Errorf("csrf header forwarded to origin: %q", gotCSRF)
+	}
+	if gotAppCookie != "app-value" {
+		t.Errorf("application cookie missing at origin (got %q)", gotCookie)
+	}
+}
+
+func cookieNamed(r *http.Request, name string) string {
+	c, err := r.Cookie(name)
+	if err != nil {
+		return ""
+	}
+	return c.Value
+}

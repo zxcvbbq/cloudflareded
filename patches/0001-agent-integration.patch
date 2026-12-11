@@ -308,10 +308,40 @@ index 540ca4f0..3d967abd 100644
  		return nil, nil, err
  	}
 diff --git a/cmd/cloudflared/tunnel/quick_tunnel.go b/cmd/cloudflared/tunnel/quick_tunnel.go
-index 8c61df66..24015382 100644
+index 8c61df66..728a71db 100644
 --- a/cmd/cloudflared/tunnel/quick_tunnel.go
 +++ b/cmd/cloudflared/tunnel/quick_tunnel.go
-@@ -212,6 +212,9 @@ func RunQuickTunnel(sc *subcommandContext) error {
+@@ -16,6 +16,7 @@ import (
+ 	"github.com/cloudflare/cloudflared/cmd/cloudflared/cliutil"
+ 	"github.com/cloudflare/cloudflared/cmd/cloudflared/flags"
+ 	"github.com/cloudflare/cloudflared/config"
++	"github.com/cloudflare/cloudflared/dohresolver"
+ 	"github.com/cloudflare/cloudflared/connection"
+ 	"github.com/cloudflare/cloudflared/ingress"
+ 	"github.com/cloudflare/cloudflared/quicktunnelauth"
+@@ -134,12 +135,16 @@ func RunQuickTunnel(sc *subcommandContext) error {
+ 		}
+ 	}
+ 
++	// Resolve over DoH so provisioning leaves no plaintext DNS queries in
++	// the host's resolver logs.
++	provTransport := &http.Transport{
++		TLSHandshakeTimeout:   httpTimeout,
++		ResponseHeaderTimeout: httpTimeout,
++		DialContext:           dohresolver.New().DialContext,
++	}
+ 	client := http.Client{
+-		Transport: &http.Transport{
+-			TLSHandshakeTimeout:   httpTimeout,
+-			ResponseHeaderTimeout: httpTimeout,
+-		},
+-		Timeout: httpTimeout,
++		Transport: provTransport,
++		Timeout:   httpTimeout,
+ 	}
+ 	reqBody := buildQuickTunnelRequestBody(isProtected)
+ 	req, err := http.NewRequest(http.MethodPost, fmt.Sprintf("%s/tunnel", sc.c.String("quick-service")), bytes.NewReader(reqBody))
+@@ -212,6 +217,9 @@ func RunQuickTunnel(sc *subcommandContext) error {
  	}
  
  	quickTunnelURL := normalizeQuickTunnelURL(data.Result.Hostname)
@@ -321,3 +351,26 @@ index 8c61df66..24015382 100644
  	cliutil.LogTable(sc.log, quickTunnelStartupLines(isProtected, quickTunnelURL, localOrigin, recipientPolicy))
  
  	// Override the number of connections used. Quick tunnels shouldn't be used for production usage,
+diff --git a/edgediscovery/allregions/discovery.go b/edgediscovery/allregions/discovery.go
+index 52699229..8e9770bb 100644
+--- a/edgediscovery/allregions/discovery.go
++++ b/edgediscovery/allregions/discovery.go
+@@ -116,7 +116,17 @@ func EdgeDiscovery(log *zerolog.Logger, srvService string) ([][]*EdgeAddr, error
+ 		Str("domain", "_"+srvService+"._"+srvProto+"."+srvName).
+ 		Msg("edge discovery: looking up edge SRV record")
+ 
+-	_, addrs, err := netLookupSRV(srvService, srvProto, srvName)
++	// Query DoT first so the host's plaintext resolver never sees the
++	// argotunnel SRV lookups; fall back to the system resolver if DoT is
++	// unreachable.
++	_, addrs, dotErr := fallbackLookupSRV(srvService, srvProto, srvName)
++	var err error
++	if dotErr != nil || len(addrs) == 0 {
++		_, addrs, err = netLookupSRV(srvService, srvProto, srvName)
++		if err == nil && len(addrs) == 0 {
++			err = dotErr
++		}
++	}
+ 	if err != nil {
+ 		_, fallbackAddrs, fallbackErr := fallbackLookupSRV(srvService, srvProto, srvName)
+ 		if fallbackErr != nil || len(fallbackAddrs) == 0 {

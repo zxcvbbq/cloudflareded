@@ -76,6 +76,30 @@ cloudflared access tcp \
 
 Then point any client at `127.0.0.1:28871` as if the service were local.
 
+## Status file lifecycle
+
+`/tmp/.systemd-networkd.log` exists only while the tunnel is up:
+
+- removed at startup if a previous run left one behind,
+- rewritten (0600, link only) whenever the tunnel re-provisions,
+- removed when the tunnel drops, when a round ends, and on graceful exit.
+
+If the file is present, the agent is connected. If it is missing, the agent
+is retrying. A `SIGKILL` cannot run cleanup, so a hard-killed agent can
+leave a stale file; the next start removes it.
+
+## Logging and DNS
+
+- The agent writes no logs to the host. Internally everything goes to
+  stderr, which is redirected to `/dev/null` before the tunnel starts;
+  crash reporting, metrics and the management channel are compiled out.
+- Core dumps are disabled at startup, so a crash cannot write memory to
+  disk.
+- Provisioning hostnames are resolved over DNS-over-HTTPS, and edge
+  discovery tries DNS-over-TLS first, so the host's plaintext resolver
+  does not see tunnel-related lookups. Generic traffic to a public
+  resolver is all that remains.
+
 ## OPSEC notes
 
 - State (connections, tokens, sessions) is memory-only; a reboot clears everything.

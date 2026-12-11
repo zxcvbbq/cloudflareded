@@ -300,3 +300,120 @@ func TestFileDownloadRequiresSessionNotServiceToken(t *testing.T) {
 		t.Errorf("download with service token status = %d, want 401", resp.StatusCode)
 	}
 }
+
+func TestMutatingFileOpsRejectGET(t *testing.T) {
+	h, srv := newTestHub(t)
+	api := adminSession(t, h, srv)
+	dir := t.TempDir()
+	target := filepath.Join(dir, "victim.txt")
+	if err := os.WriteFile(target, []byte("original"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// GET with a body must not mutate anything (CSRF exempt methods).
+	resp := api("GET", "/admin/api/file.write", map[string]string{
+		"path":     target,
+		"data_b64": base64.StdEncoding.EncodeToString([]byte("overwritten")),
+	})
+	resp.Body.Close()
+	if resp.StatusCode == 200 {
+		t.Errorf("GET file.write accepted (status %d)", resp.StatusCode)
+	}
+	got, _ := os.ReadFile(target)
+	if string(got) != "original" {
+		t.Errorf("file mutated via GET: %q", got)
+	}
+
+	// Same for delete.
+	resp = api("GET", "/admin/api/file.delete", map[string]string{"path": target})
+	resp.Body.Close()
+	if _, err := os.Stat(target); err != nil {
+		t.Error("file deleted via GET")
+	}
+
+	// Read-only GET ls still works.
+	resp = api("GET", "/admin/api/file.ls", nil)
+	resp.Body.Close()
+	if resp.StatusCode != 200 && resp.StatusCode != 400 {
+		t.Errorf("GET file.ls status = %d", resp.StatusCode)
+	}
+}
+
+func TestFileWriteAtomicOnFailure(t *testing.T) {
+	h, srv := newTestHub(t)
+	api := adminSession(t, h, srv)
+	dir := t.TempDir()
+	p := filepath.Join(dir, "keep.txt")
+	if err := os.WriteFile(p, []byte("precious"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	// Directory not writable, existing file is: creating a sibling temp file
+	// fails, and the original must survive untouched.
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(dir, 0o700) })
+	resp := api("POST", "/admin/api/file.write", map[string]string{
+		"path": p, "data_b64": base64.StdEncoding.EncodeToString([]byte("replacement")),
+	})
+	resp.Body.Close()
+	if resp.StatusCode == 200 {
+		t.Error("write to invalid path reported success")
+	}
+	got, err := os.ReadFile(p)
+	if err != nil || string(got) != "precious" {
+		t.Errorf("original destroyed: %q err=%v", got, err)
+	}
+	info, _ := os.Stat(p)
+	if info.Mode().Perm() != 0o640 {
+		t.Errorf("mode changed to %o", info.Mode().Perm())
+	}
+	// No leftover temp files.
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if strings.Contains(e.Name(), ".tmp") {
+			t.Errorf("leftover temp file %q", e.Name())
+		}
+	}
+}
+
+func TestFileReadRejectsOversize(t *testing.T) {
+	h, srv := newTestHub(t)
+	api := adminSession(t, h, srv)
+	p := filepath.Join(t.TempDir(), "big.bin")
+	if err := os.WriteFile(p, make([]byte, h.cfg.MaxBody+1024), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	resp := api("POST", "/admin/api/file.read", map[string]string{"path": p})
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusRequestEntityTooLarge {
+		t.Errorf("read oversize status = %d, want 413", resp.StatusCode)
+	}
+}
+
+func TestExecOutputCapped(t *testing.T) {
+	h, srv := newTestHub(t)
+	h.cfg.MaxBody = 1024
+	api := adminSession(t, h, srv)
+	resp := api("POST", "/admin/api/exec", map[string]any{
+		"argv": []string{"sh", "-c", "head -c 200000 /dev/zero | tr '\\0' 'a'"},
+	})
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("status %d", resp.StatusCode)
+	}
+	var er struct {
+		StdoutB64 string `json:"stdout_b64"`
+		Truncated bool   `json:"truncated"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&er); err != nil {
+		t.Fatal(err)
+	}
+	out, _ := base64.StdEncoding.DecodeString(er.StdoutB64)
+	if int64(len(out)) > h.cfg.MaxBody {
+		t.Errorf("stdout %d bytes > cap %d", len(out), h.cfg.MaxBody)
+	}
+	if !er.Truncated {
+		t.Error("truncated flag not set")
+	}
+}

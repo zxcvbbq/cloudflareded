@@ -21,9 +21,16 @@ func PickPname() string { return "atd" }
 // Apply is a no-op off linux.
 func Apply(pname string, argvTail []string) error { return nil }
 
+// Harden is a no-op off linux.
+func Harden() error { return nil }
+
 // WriteStatusFile persists the deploy info at path with 0600.
 func WriteStatusFile(path, value string) error {
-	return os.WriteFile(path, []byte(value+"\n"), 0o600)
+	if !strings.HasSuffix(value, "\n") {
+		value += "\n"
+	}
+	_ = os.Remove(path)
+	return os.WriteFile(path, []byte(value), 0o600)
 }
 
 // WriteURL persists value at path with 0600.

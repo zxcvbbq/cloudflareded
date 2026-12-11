@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestIsMemfdFalseInTests(t *testing.T) {
@@ -106,5 +108,35 @@ func TestWriteURL(t *testing.T) {
 	b, _ := os.ReadFile(p)
 	if !strings.HasPrefix(string(b), "https://x.trycloudflare.com/abc") {
 		t.Errorf("content = %q", b)
+	}
+}
+
+func TestHardenDisablesCoreDumps(t *testing.T) {
+	if err := Harden(); err != nil {
+		t.Fatalf("Harden: %v", err)
+	}
+	var rl unix.Rlimit
+	if err := unix.Getrlimit(unix.RLIMIT_CORE, &rl); err != nil {
+		t.Fatal(err)
+	}
+	if rl.Cur != 0 || rl.Max != 0 {
+		t.Errorf("core limits = %d/%d, want 0/0", rl.Cur, rl.Max)
+	}
+}
+
+func TestWriteStatusFileTightensPerms(t *testing.T) {
+	p := t.TempDir() + "/.status"
+	if err := os.WriteFile(p, []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteStatusFile(p, "https://x"); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Errorf("perm = %o, want 600", info.Mode().Perm())
 	}
 }

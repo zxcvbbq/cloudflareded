@@ -29,13 +29,25 @@ func (h *Hub) handleAdminAPI(w http.ResponseWriter, r *http.Request) {
 		h.adminServiceRemove(w, r)
 	case op == "service.revoke" && r.Method == http.MethodPost:
 		h.adminServiceRevoke(w, r)
-	case strings.HasPrefix(op, "file.") && (r.Method == http.MethodPost || r.Method == http.MethodGet):
+	case strings.HasPrefix(op, "file.") && fileOpMethodOK(op, r.Method):
 		h.handleFileOp(w, r, op)
 	case op == "exec" && r.Method == http.MethodPost:
 		h.handleExec(w, r)
 	default:
 		h.writeJSON(w, http.StatusNotFound, map[string]string{"error": "no such operation"})
 	}
+}
+
+// fileOpMethodOK keeps GET for the read-only operations only; everything
+// else must be POST so it goes through the CSRF check.
+func fileOpMethodOK(op, method string) bool {
+	if method == http.MethodPost {
+		return true
+	}
+	if method != http.MethodGet {
+		return false
+	}
+	return op == "file.download" || op == "file.ls"
 }
 
 func (h *Hub) adminServiceUpdate(w http.ResponseWriter, r *http.Request) {
