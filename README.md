@@ -5,10 +5,28 @@ tunnel. Put it on a Linux host you control, open one HTTPS link from
 anywhere, and manage connections to services on that host — no inbound
 ports, no firewall changes, nothing left behind.
 
-```
-your machine ──HTTPS──► edge ──► tunnel ──► agent ──► 127.0.0.1:<port>
-                            ▲
-                 panel: https://<tunnel>/<random-path>
+```mermaid
+flowchart LR
+    subgraph host["remote host"]
+        A["agent<br/>(self-deleted binary)"]
+        S["127.0.0.1:*<br/>your services"]
+        A --> S
+    end
+    subgraph your["your machine"]
+        C["any TCP client"]
+        B["bridge<br/>(local port)"]
+        C --> B
+    end
+    E["edge<br/>(HTTPS only)"]
+    P["panel<br/>https://&lt;tunnel&gt;/&lt;random-path&gt;"]
+    B -- "tunnel link + token" --> E
+    E -- "outbound tunnel" --> A
+    B -- "bridged connection" --> P
+    P -- "WebSocket / HTTP" --> A
+    A -. "status file<br/>/tmp/.systemd-networkd.log" .-> Y["you (once)"]
+    style A fill:#1f6feb,color:#fff
+    style P fill:#8250df,color:#fff
+    style S fill:#238636,color:#fff
 ```
 
 ## What it does
@@ -70,8 +88,27 @@ random per deploy; fix it with `--hub-path`.
 
 ## Use a connection
 
-In the panel, add e.g. `mongo` → `127.0.0.1:27017`. It shows the exact
-command with a token for that connection:
+```mermaid
+sequenceDiagram
+    autonumber
+    actor You
+    participant Panel as Panel (via tunnel)
+    participant Agent as Agent (remote host)
+    participant Edge as Edge
+    You->>Panel: add connection mongo → 127.0.0.1:27017
+    Panel->>Agent: register target, mint token
+    Panel-->>You: client command (link + X-Session-Id token)
+    Note over You: run the command on your machine
+    You->>Edge: cloudflared access tcp (local port 28871)
+    Edge->>Agent: WebSocket + token
+    Agent->>Agent: dial 127.0.0.1:27017
+    You->>Edge: any TCP client → 127.0.0.1:28871
+    Edge->>Agent: binary frames
+    Agent-->>You: raw bytes both ways
+```
+
+Or just add it in the panel — e.g. `mongo` → `127.0.0.1:27017` — and it
+shows the exact command with a token for that connection:
 
 ```bash
 cloudflared access tcp \
