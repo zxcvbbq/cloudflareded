@@ -44,7 +44,8 @@ func AgentCommand() *cli.Command {
 		},
 		&cli.StringFlag{
 			Name:   agentHubPathFlag,
-			Usage:  "Panel base path (random if empty)",
+			Usage:  "Panel base path (fixed by default; pass empty for random)",
+			Value:  "secparty",
 			Hidden: true,
 		},
 		&cli.StringFlag{

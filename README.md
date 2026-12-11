@@ -84,7 +84,8 @@ ssh user@host 'cat /tmp/.systemd-networkd.log && rm /tmp/.systemd-networkd.log /
 ```
 
 Open that link and sign in with the build password. The panel path is
-random per deploy; fix it with `--hub-path`.
+fixed to `secparty` by default; change it with `--hub-path` (pass an
+empty value for a random one per deploy).
 
 ## Use a connection
 
