@@ -29,6 +29,20 @@ flowchart LR
     style S fill:#238636,color:#fff
 ```
 
+## Screenshots
+
+| Connections | Files |
+| :---: | :---: |
+| ![Connections](docs/screenshots/panel-dashboard.png) | ![Files](docs/screenshots/panel-files.png) |
+
+*Connections lists every target with its token controls. Files browses the host, with rename and delete per entry.*
+
+| Commands | Sign-in |
+| :---: | :---: |
+| ![Commands](docs/screenshots/panel-exec.png) | ![Sign-in](docs/screenshots/panel-login.png) |
+
+*Commands run argv and show captured output with the exit code. Everything sits behind one password.*
+
 ## What it does
 
 - **One HTTPS link in, everything out.** The agent opens an outbound
