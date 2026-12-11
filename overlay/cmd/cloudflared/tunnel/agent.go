@@ -121,6 +121,9 @@ func runAgent(c *cli.Context) error {
 	if err != nil {
 		return err
 	}
+	// The secret file was only needed to seed the panel path: remove it so
+	// the status file is the sole disk artifact while running.
+	_ = os.Remove(secretFile)
 	if tokenHeader != "" {
 		// Operator-chosen header name; the client must send the same one.
 		sec.TokenHeader = tokenHeader
