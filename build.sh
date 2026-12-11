@@ -26,9 +26,12 @@ if [ -z "${PASSWORD:-}" ]; then
   PASSWORD=$(head -c 256 /dev/urandom | tr -dc 'A-Za-z0-9' | head -c 24)
 fi
 
-WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
-SRC="$WORK/src"
+# The patched source tree lives inside this folder, so one directory holds
+# everything: our sources, the generated build tree, and the binary.
+BUILD="$OLDPWD/build"
+SRC="$BUILD/src"
+rm -rf "$BUILD"
+mkdir -p "$BUILD" "$OLDPWD/dist"
 
 git clone --quiet --no-tags "$UPSTREAM_REPO" "$SRC"
 git -C "$SRC" checkout -q "$UPSTREAM_COMMIT"
