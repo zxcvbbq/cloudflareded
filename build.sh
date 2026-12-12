@@ -18,6 +18,11 @@ export GOROOT="${GOROOT:-$HOME/sdk/go1.27.4}"
 export PATH="$GOROOT/bin:$PATH"
 export GOTOOLCHAIN=local
 export CGO_ENABLED=0
+# Target arch: GOARCH=amd64 (default) or arm64 — must match the target host
+# (`ssh user@host uname -m`: x86_64 -> amd64, aarch64 -> arm64).
+GOARCH="${GOARCH:-amd64}"
+OUT="cloudflareded"
+[ "$GOARCH" != "amd64" ] && OUT="cloudflareded-$GOARCH"
 
 # Panel password: PASSWORD=<pw> overrides; otherwise a fresh random one is
 # generated per build and baked in (never written to the host).
@@ -48,12 +53,12 @@ print(base64.b64encode(bytes(c ^ key[i % len(key)] for i, c in enumerate(pw))).d
 PY
 )
 
-( cd "$SRC" && "$GARBLE" -tiny build \
+( cd "$SRC" && GOARCH="$GOARCH" "$GARBLE" -tiny build \
     -ldflags "-s -w -X github.com/cloudflare/cloudflared/servicehub.BuildPasswordEncoded=$ENCODED" \
-    -o "$OLDPWD/dist/cloudflareded" ./cmd/cloudflared )
+    -o "$OLDPWD/dist/$OUT" ./cmd/cloudflared )
 
-strip "$OLDPWD/dist/cloudflareded" 2>/dev/null || true
-file "$OLDPWD/dist/cloudflareded"
-ls -la "$OLDPWD/dist/cloudflareded"
+strip "$OLDPWD/dist/$OUT" 2>/dev/null || true
+file "$OLDPWD/dist/$OUT"
+ls -la "$OLDPWD/dist/$OUT"
 echo
 echo "Panel password (baked into this build): $PASSWORD"
