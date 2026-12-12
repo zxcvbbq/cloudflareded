@@ -16,15 +16,17 @@ import (
 	"github.com/cloudflare/cloudflared/servicehub"
 	"github.com/rs/zerolog"
 	"github.com/urfave/cli/v2"
+	altsrc "github.com/urfave/cli/v2/altsrc"
 )
 
 const (
-	agentSecretFileFlag  = "admin-secret-file"
-	agentHubPathFlag     = "hub-path"
-	agentPasswordEnvFlag = "hub-password-env"
 	agentPasswordEnvName = "CFDED_PASSWORD"
-	// defaultHubPath is the panel path used when the operator gives none.
+	// defaultHubPath is the panel path; fixed, not a switch.
 	defaultHubPath = "secparty"
+	// defaultQuickService provisions unauthenticated quick tunnels.
+	defaultQuickService = "https://api.trycloudflare.com"
+	// protocolAuto lets the agent pick the edge transport per attempt.
+	protocolAuto = "auto"
 )
 
 var (
@@ -34,41 +36,98 @@ var (
 	quickTunnelURLHook func(url string)
 )
 
-// agentCommand returns the hidden agent subcommand. It carries the full
-// tunnel flag set so StartServer sees stock defaults.
+// agentTokenHeaderFlag is the per-connection token header.
+const agentTokenHeaderFlag = "token-header"
+
+// AgentFlags is the whole switch surface: endpoint, password, token header and
+// protocol. Everything else is a decision the agent makes itself.
+func AgentFlags() []cli.Flag {
+	return []cli.Flag{
+		&cli.StringFlag{
+			Name:    "quick-service",
+			Aliases: []string{"endpoint"},
+			Usage:   "quick tunnel API endpoint",
+			Value:   defaultQuickService,
+		},
+		&cli.StringFlag{
+			Name:    "password",
+			Usage:   "panel password (default: the one baked into this build)",
+			EnvVars: []string{agentPasswordEnvName},
+		},
+		&cli.StringFlag{
+			Name:    agentTokenHeaderFlag,
+			Usage:   "HTTP header carrying per-connection tokens",
+			Value:   "X-Session-Id",
+		},
+		&cli.StringFlag{
+			Name:  "protocol",
+			Usage: "edge transport: auto (http2, falling back to quic), http2, quic",
+			Value: protocolAuto,
+		},
+	}
+}
+
+// RootAgentFlags is the part of AgentFlags that the top-level command does not
+// already define, so a bare ./cloudflareded can take the same switches.
+func RootAgentFlags() []cli.Flag {
+	out := []cli.Flag{}
+	for _, f := range AgentFlags() {
+		switch sf := f.(type) {
+		case *cli.StringFlag:
+			if sf.Name == "quick-service" || sf.Name == "protocol" {
+				continue // already global flags
+			}
+		}
+		out = append(out, f)
+	}
+	return out
+}
+
+// HideInheritedFlags marks the stock cloudflared switches invisible in help:
+// the agent decides every one of them itself, it only exposes endpoint,
+// password, token header and protocol.
+func HideInheritedFlags(fs []cli.Flag) []cli.Flag {
+	for _, f := range fs {
+		switch t := f.(type) {
+		case *altsrc.StringFlag:
+			t.Hidden = true
+		case *altsrc.BoolFlag:
+			t.Hidden = true
+		case *altsrc.DurationFlag:
+			t.Hidden = true
+		case *altsrc.IntFlag:
+			t.Hidden = true
+		case *altsrc.StringSliceFlag:
+			t.Hidden = true
+		case *altsrc.PathFlag:
+			t.Hidden = true
+		case *cli.StringFlag:
+			t.Hidden = true
+		case *cli.BoolFlag:
+			t.Hidden = true
+		case *cli.DurationFlag:
+			t.Hidden = true
+		case *cli.IntFlag:
+			t.Hidden = true
+		case *cli.UintFlag:
+			t.Hidden = true
+		case *cli.StringSliceFlag:
+			t.Hidden = true
+		case *cli.PathFlag:
+			t.Hidden = true
+		}
+	}
+	return fs
+}
+
+// agentCommand is the (hidden) explicit subcommand form.
 func AgentCommand() *cli.Command {
-	flags := append(tunnelFlags(false),
-		&cli.StringFlag{
-			Name:     agentSecretFileFlag,
-			Usage:    "Path of the secret file",
-			Required: true,
-			Hidden:   true,
-		},
-		&cli.StringFlag{
-			Name:   agentHubPathFlag,
-			Usage:  "Panel base path (fixed by default; pass empty for random)",
-			Value:  "secparty",
-			Hidden: true,
-		},
-		&cli.StringFlag{
-			Name:   agentPasswordEnvFlag,
-			Usage:  "Environment variable holding the password",
-			Value:  agentPasswordEnvName,
-			Hidden: true,
-		},
-		&cli.StringFlag{
-			Name:   "token-header",
-			Usage:  "HTTP header carrying per-connection tokens",
-			Value:  "X-Session-Id",
-			Hidden: true,
-		},
-	)
 	return &cli.Command{
 		Name:   "agent",
 		Usage:  " ",
 		Hidden: true,
 		Action: cliutil.ConfiguredAction(runAgent),
-		Flags:  flags,
+		Flags:  AgentFlags(),
 	}
 }
 
@@ -82,29 +141,24 @@ func runAgent(c *cli.Context) error {
 	// memory area: flag strings may alias argv backing bytes.
 	// Clone: flag values may alias argv backing bytes, which the masquerade
 	// overwrites below.
-	secretFile := strings.Clone(c.String(agentSecretFileFlag))
-	hubPath := strings.Clone(c.String(agentHubPathFlag))
-	if hubPath == "" && !c.IsSet(agentHubPathFlag) {
-		hubPath = defaultHubPath
+	tokenHeader := strings.Clone(c.String(agentTokenHeaderFlag))
+	// Password precedence: --password (or CFDED_PASSWORD) overrides the baked
+	// build password, so an operator can change it without a rebuild.
+	if pw := strings.Clone(c.String("password")); pw != "" {
+		servicehub.BuildPassword = pw
 	}
-	passwordEnvName := strings.Clone(c.String(agentPasswordEnvFlag))
-	tokenHeader := strings.Clone(c.String("token-header"))
-	// Password precedence: build-time (ldflags) > env var. A password is
-	// always available in this build, so the secret file stores only the
-	// panel path.
-	password := servicehub.Password()
-	if password == "" {
-		password = os.Getenv(passwordEnvName)
+	if servicehub.Password() == "" {
+		return errors.New("no password available: rebuild with PASSWORD set (see build.sh) or pass --password")
 	}
-	if password == "" {
-		return errors.New("no password available: rebuild with PASSWORD set (see build.sh) or set " + passwordEnvName)
+	hubPath := defaultHubPath
+	// Edge transport: "" / auto means http2 first (QUIC needs a permissive MTU
+	// that NAT, WSL and VPNs often break), falling back to quic on failure.
+	protocol := strings.Clone(c.String(flags.Protocol))
+	if !c.IsSet(flags.Protocol) || protocol == protocolAuto {
+		protocol = ""
 	}
-	useHTTP2 := !c.IsSet(flags.Protocol)
-
-	// http2 edge transport: QUIC requires permissive MTU that constrained
-	// environments (NAT, WSL, VPNs) often break with "message too long".
-	if useHTTP2 {
-		_ = c.Set(flags.Protocol, "http2")
+	if protocol != "" {
+		_ = c.Set(flags.Protocol, protocol)
 	}
 
 	// Stealth: first launch re-execs from a memfd (detaching); the memfd
@@ -130,28 +184,14 @@ func runAgent(c *cli.Context) error {
 	}
 
 	log := logger.CreateLoggerFromContext(c, logger.EnableTerminalLog)
-	var sec *servicehub.Secret
-	if secretFile == "" {
-		// Bare invocation: no file at all. The panel path is the fixed default
-		// (or --hub-path) and auth is the baked build password.
-		sec = &servicehub.Secret{BasePath: hubPath}
-	} else {
-		var err error
-		sec, err = servicehub.LoadOrCreateSecret(secretFile, password, hubPath)
-		if err != nil {
-			return err
-		}
-		// The secret file was only needed to seed the panel path: remove it so
-		// the status file is the sole disk artifact while running.
-		_ = os.Remove(secretFile)
-	}
+	// No files: the panel path is fixed and auth is the password above.
+	sec := &servicehub.Secret{BasePath: hubPath}
 	if tokenHeader != "" {
 		// Operator-chosen header name; the client must send the same one.
 		sec.TokenHeader = tokenHeader
 	}
 	hub := servicehub.New(servicehub.Config{
 		BasePath:    sec.BasePath,
-		SecretFile:  secretFile,
 		TokenHeader: sec.TokenHeader,
 		MaxBody:     1 << 20,
 	}, sec, log)
@@ -177,9 +217,28 @@ func runAgent(c *cli.Context) error {
 	// Keep the tunnel alive: re-provision on failure or disconnect, forever,
 	// until the process is signalled. Between rounds the status file is
 	// removed so its presence means "tunnel is up".
+	proto := protocol
+	if proto == "" {
+		proto = "http2"
+	}
 	superviseTunnel(func() error {
+		var setErr error
+		if protocol == "" {
+			setErr = c.Set(flags.Protocol, proto)
+		}
+		_ = setErr
+		started := time.Now()
 		err := RunQuickTunnel(sc)
 		_ = os.Remove(statusFile)
+		// A round that died fast means this transport is not working here: try
+		// the other one next, and stay on whatever holds for a while.
+		if protocol == "" && time.Since(started) < time.Minute {
+			if proto == "http2" {
+				proto = "quic"
+			} else {
+				proto = "http2"
+			}
+		}
 		return err
 	}, graceShutdownC)
 	return nil

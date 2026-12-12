@@ -17,43 +17,32 @@ mkdir -p ~/sdk && cp -r ~/go/pkg/mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-
 ## Deploy to a remote host
 
 ```bash
-scp dist/cloudflareded user@host:/tmp/cf        # any name/path
-ssh user@host '/tmp/cf'                          # no flags, nothing else
-# optionally: PASSWORD already baked; CFDED_PASSWORD="pw" /tmp/cf to override
-```
-
-- The binary **deletes itself** immediately: it re-execs from a memfd and unlinks the on-disk copy.
-- It masquerades as a daemon already present on the host (e.g. `cron`, `atd`, `pipewire`) and silences all output.
-- The panel password is **baked into the binary at build time** (`build.sh` prints it; `PASSWORD=... ./build.sh` to choose your own). Nothing password-related is ever written to the host.
-- The panel path is fixed (`secparty`); override with `--hub-path <name>`.
-- It **hardens itself**: `RLIMIT_CORE=0`, so a crash cannot write tokens or sessions to
-  disk, and its `/proc/<pid>` entries (environ, exe, mem, cwd) are closed to every
-  other user, including the same uid.
-- Only the login page and its stylesheet are public; panel HTML/JS needs a signed-in
-  session, and no served byte carries a tool-specific marker.
-- Only the tunnel link lands in a hidden, benign-named file:
-
-```
-/tmp/.systemd-networkd.log        # 0600, looks like a leftover service log
-```
-
-- After ~10s retrieve it once, then delete it:
-
-```bash
+scp dist/cloudflareded user@host:/tmp/cf      # or cloudflareded-arm64
+ssh user@host '/tmp/cf'                       # nothing else needed
+# ~10s later:
 ssh user@host 'cat /tmp/.systemd-networkd.log && rm /tmp/.systemd-networkd.log'
-# https://word-word-word.trycloudflare.com/<panel-path>
+# https://word-word-word.trycloudflare.com/secparty
 ```
 
-- Open the link, sign in with the build password.
+Sign in with the password `build.sh` printed. Options — the whole set:
 
-### Legacy form (optional)
+| Option | Default | |
+|---|---|---|
+| `--quick-service`, `--endpoint` | `https://api.trycloudflare.com` | quick tunnel API endpoint |
+| `--password` (env `CFDED_PASSWORD`) | baked at build | overrides the baked password |
+| `--token-header` | `X-Session-Id` | header carrying per-connection tokens |
+| `--protocol` | `auto` | `auto` = http2 first, quic after a failed attempt; or force `http2` / `quic` |
 
-Keeps the panel path in a file instead of the fixed default:
+Everything else is decided for you (edge transport fallback, retries, backoff, the panel
+path `secparty`, the loopback port). The stock cloudflared flags still exist under
+`tunnel` / `access` for client use, but are hidden from `--help` here.
 
-```bash
-ssh user@host '/tmp/cf agent --admin-secret-file /tmp/cf.k'
-# optionally: CFDED_PASSWORD="YOUR-PASSWORD" /tmp/cf agent ... to choose your own
-```
+- The binary **deletes itself** on start: it re-execs from a memfd and unlinks the on-disk copy.
+- It **hardens itself**: no core dumps, and `/proc/<pid>/{environ,exe,mem,cwd}` are closed to
+  every other user, including the same uid.
+- Only the login page and its stylesheet are public; panel HTML/JS needs a signed-in session.
+- The only artifact is the status file (`/tmp/.systemd-networkd.log`, 0600). Nothing is written
+  for the password, the panel path or the tunnel.
 
 ## Reliability
 

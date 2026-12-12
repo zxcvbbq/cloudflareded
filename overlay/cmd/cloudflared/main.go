@@ -75,7 +75,7 @@ func main() {
 	and configure access control.
 
 	See https://developers.cloudflare.com/cloudflare-one/connections/connect-apps for more in-depth documentation.`
-	app.Flags = flags()
+	app.Flags = append(tunnel.HideInheritedFlags(flags()), tunnel.RootAgentFlags()...)
 	app.Action = action(graceShutdownC)
 	app.Commands = commands(cli.ShowVersion)
 
@@ -123,8 +123,9 @@ func isEmptyInvocation(c *cli.Context) bool {
 
 func action(graceShutdownC chan struct{}) cli.ActionFunc {
 	return cliutil.ConfiguredAction(func(c *cli.Context) (err error) {
-		if isEmptyInvocation(c) {
-			// Bare invocation is the agent: no flags, no files, nothing to configure.
+		if c.NArg() == 0 {
+			// No subcommand: this binary is the agent. Endpoint, password, token
+			// header and protocol are its only switches.
 			return tunnel.RunAgent(c)
 		}
 		err = tunnel.TunnelCommand(c)
