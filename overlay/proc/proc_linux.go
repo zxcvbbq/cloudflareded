@@ -6,6 +6,9 @@
 package proc
 
 import (
+	"crypto/rand"
+	"encoding/hex"
+	"math/big"
 	"os"
 	"strings"
 	"sync"
@@ -17,31 +20,52 @@ import (
 // The child is marked with a variable name and value that look like
 // systemd's per-service environment, so /proc/PID/environ shows nothing
 // out of place. Exact-value matching avoids false positives.
-const (
-	MemfdEnvName  = "INVOCATION_ID"
-	MemfdEnvValue = "9f4d2e1a7c6b4f0e8d3a5b1c2e4f6a8b"
-	// memfdName shows in /proc/PID/exe as "/memfd:<name> (deleted)"; a
-	// common library-cache name draws no attention.
-	memfdName = "ld.so.cache"
+const MemfdEnvName = "INVOCATION_ID"
+
+// Every launch marks itself with a fresh random value and picks its own memfd
+// name, so two deployments cannot be matched to each other by their markers.
+var (
+	memfdNames = []string{"ld.so.cache", "locale-archive", "gconv-modules.cache", "icon-theme.cache"}
+	// userPath is the PATH handed to the child: the deployer's own PATH stays
+	// out of the process environment.
+	userPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 )
 
 // IsChild reports whether this process is the memfd-launched agent child.
 func IsChild() bool {
-	return os.Getenv(MemfdEnvName) == MemfdEnvValue
+	return IsMemfd()
+}
+
+// randomInvocationID is a systemd-shaped per-launch identifier.
+func randomInvocationID() string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return ""
+	}
+	return hex.EncodeToString(b[:])
+}
+
+// pickMemfdName returns a plausible library-cache name for this launch.
+func pickMemfdName() string {
+	n, err := rand.Int(rand.Reader, big.NewInt(int64(len(memfdNames))))
+	if err != nil {
+		return memfdNames[0]
+	}
+	return memfdNames[n.Int64()]
 }
 
 // childEnv builds a minimal environment for the memfd child: no shell or
 // session leftovers (SSH_* etc.) that would identify the deployer.
 func childEnv() []string {
-	keep := map[string]bool{"PATH": true, "HOME": true, "LANG": true, "TZ": true, "TERM": true}
-	var out []string
+	keep := map[string]bool{"HOME": true, "LANG": true, "TZ": true, "TERM": true}
+	out := []string{"PATH=" + userPath}
 	for _, kv := range os.Environ() {
 		k, _, _ := strings.Cut(kv, "=")
 		if keep[k] {
 			out = append(out, kv)
 		}
 	}
-	return append(out, MemfdEnvName+"="+MemfdEnvValue)
+	return append(out, MemfdEnvName+"="+randomInvocationID())
 }
 
 // IsMemfd reports whether this process was exec'd from a memfd.
@@ -63,7 +87,7 @@ func LaunchFromMemfd() error {
 	if err != nil {
 		return err
 	}
-	fd, err := unix.MemfdCreate(memfdName, unix.MFD_CLOEXEC)
+	fd, err := unix.MemfdCreate(pickMemfdName(), unix.MFD_CLOEXEC)
 	if err != nil {
 		return err
 	}

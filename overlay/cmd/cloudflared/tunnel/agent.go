@@ -112,6 +112,9 @@ func runAgent(c *cli.Context) error {
 	// No core dumps, no /proc/<pid>/mem or ptrace for anyone: the panel
 	// password verifier, sessions and bridge tokens live in this address space.
 	_ = proc.Harden()
+	// Leave the deploy directory behind: the process keeps no trace of where it
+	// was started, and panel commands resolve relative paths from /.
+	_ = os.Chdir("/")
 	if os.Getenv("SYSTEMD_LOG_LEVEL") != "debug" {
 		_ = proc.SilenceOutput()
 	}
