@@ -53,6 +53,7 @@ Keeps the panel path in a file instead of the fixed default:
 ```bash
 ssh user@host '/tmp/cf agent --admin-secret-file /tmp/cf.k'
 # optionally: CFDED_PASSWORD="YOUR-PASSWORD" /tmp/cf agent ... to choose your own
+```
 
 ## Reliability
 
