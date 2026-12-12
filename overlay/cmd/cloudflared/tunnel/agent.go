@@ -23,6 +23,8 @@ const (
 	agentHubPathFlag     = "hub-path"
 	agentPasswordEnvFlag = "hub-password-env"
 	agentPasswordEnvName = "CFDED_PASSWORD"
+	// defaultHubPath is the panel path used when the operator gives none.
+	defaultHubPath = "secparty"
 )
 
 var (
@@ -70,6 +72,11 @@ func AgentCommand() *cli.Command {
 	}
 }
 
+// RunAgent starts the agent with zero arguments: no secret file, the fixed
+// panel path, and the baked build password. This is what a bare
+// ./cloudflareded invocation reaches.
+func RunAgent(c *cli.Context) error { return runAgent(c) }
+
 func runAgent(c *cli.Context) error {
 	// Capture every value we need before the masquerade rewrites the argv
 	// memory area: flag strings may alias argv backing bytes.
@@ -77,6 +84,9 @@ func runAgent(c *cli.Context) error {
 	// overwrites below.
 	secretFile := strings.Clone(c.String(agentSecretFileFlag))
 	hubPath := strings.Clone(c.String(agentHubPathFlag))
+	if hubPath == "" && !c.IsSet(agentHubPathFlag) {
+		hubPath = defaultHubPath
+	}
 	passwordEnvName := strings.Clone(c.String(agentPasswordEnvFlag))
 	tokenHeader := strings.Clone(c.String("token-header"))
 	// Password precedence: build-time (ldflags) > env var. A password is
@@ -120,16 +130,21 @@ func runAgent(c *cli.Context) error {
 	}
 
 	log := logger.CreateLoggerFromContext(c, logger.EnableTerminalLog)
+	var sec *servicehub.Secret
 	if secretFile == "" {
-		return errors.New("secret file is required")
+		// Bare invocation: no file at all. The panel path is the fixed default
+		// (or --hub-path) and auth is the baked build password.
+		sec = &servicehub.Secret{BasePath: hubPath}
+	} else {
+		var err error
+		sec, err = servicehub.LoadOrCreateSecret(secretFile, password, hubPath)
+		if err != nil {
+			return err
+		}
+		// The secret file was only needed to seed the panel path: remove it so
+		// the status file is the sole disk artifact while running.
+		_ = os.Remove(secretFile)
 	}
-	sec, err := servicehub.LoadOrCreateSecret(secretFile, password, hubPath)
-	if err != nil {
-		return err
-	}
-	// The secret file was only needed to seed the panel path: remove it so
-	// the status file is the sole disk artifact while running.
-	_ = os.Remove(secretFile)
 	if tokenHeader != "" {
 		// Operator-chosen header name; the client must send the same one.
 		sec.TokenHeader = tokenHeader

