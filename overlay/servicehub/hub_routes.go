@@ -54,6 +54,12 @@ func (h *Hub) handleAssets(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	// The login page needs only the stylesheet: everything else is for signed-in
+	// pages, and an unauthenticated visitor gets no view of the app's sources.
+	if !strings.HasSuffix(name, ".css") && !h.loggedIn(r) {
+		http.NotFound(w, r)
+		return
+	}
 	serveAsset(w, name)
 }
 

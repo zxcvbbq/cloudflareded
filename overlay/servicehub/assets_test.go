@@ -29,7 +29,7 @@ func TestPagesRender(t *testing.T) {
 	if !strings.Contains(dbody, "Add connection") {
 		t.Error("dashboard missing Add connection")
 	}
-	if !strings.Contains(dbody, "cfded-csrf") {
+	if !strings.Contains(dbody, "csrf") {
 		t.Error("dashboard missing csrf meta")
 	}
 
@@ -77,7 +77,7 @@ func TestDashboardRendersTokenHeader(t *testing.T) {
 	resp := api("GET", "/", nil)
 	body := readAll(t, resp)
 	resp.Body.Close()
-	if !strings.Contains(body, `name="cfded-token-header" content="X-Session-Id"`) {
+	if !strings.Contains(body, `name="token-header" content="X-Session-Id"`) {
 		t.Errorf("dashboard missing token-header meta:\n%s", body[:min(400, len(body))])
 	}
 }
@@ -86,6 +86,49 @@ func TestNoBrowserStorageOfCommands(t *testing.T) {
 	for name, content := range assetSources() {
 		if strings.Contains(content, "sessionStorage") || strings.Contains(content, "localStorage") {
 			t.Errorf("asset %s persists data in browser storage", name)
+		}
+	}
+}
+
+// A stranger who finds the tunnel must not be able to read the app's sources,
+// and nothing served may carry a marker that identifies this tool.
+func TestAssetGateAndNoBrandMarkers(t *testing.T) {
+	h, srv := newTestHub(t)
+	base := srv.URL + "/" + h.cfg.BasePath
+
+	// Stylesheet is public (the login page needs it); everything else is not.
+	if resp, err := http.Get(base + "/assets/app.css"); err != nil {
+		t.Fatal(err)
+	} else {
+		resp.Body.Close()
+		if resp.StatusCode != 200 {
+			t.Errorf("app.css unauth status = %d, want 200", resp.StatusCode)
+		}
+	}
+	for _, name := range []string{"/assets/app.js", "/assets/dashboard.html", "/assets/exec.html", "/assets/files.html"} {
+		resp, err := http.Get(base + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusNotFound {
+			t.Errorf("%s unauth status = %d, want 404", name, resp.StatusCode)
+		}
+	}
+
+	api := adminSession(t, h, srv)
+	if resp := api("GET", "/assets/app.js", nil); resp.StatusCode != 200 {
+		t.Errorf("app.js signed-in status = %d, want 200", resp.StatusCode)
+	} else {
+		resp.Body.Close()
+	}
+
+	for name, body := range assetSources() {
+		low := strings.ToLower(body)
+		for _, marker := range []string{"cfded", "cloudflared"} {
+			if strings.Contains(low, marker) {
+				t.Errorf("%s carries the identifying marker %q", name, marker)
+			}
 		}
 	}
 }

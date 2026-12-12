@@ -34,7 +34,7 @@ func adminSession(t *testing.T, h *Hub, srv *httptest.Server) func(method, path 
 	if err != nil {
 		t.Fatal(err)
 	}
-	csrf := extractMeta(t, readAll(t, dresp), "cfded-csrf")
+	csrf := extractMeta(t, readAll(t, dresp), "csrf")
 	dresp.Body.Close()
 
 	return func(method, path string, body any) *http.Response {

@@ -23,6 +23,11 @@ ssh user@host '/tmp/.d agent --admin-secret-file /tmp/.d.k'
 ```
 
 - The binary **deletes itself** immediately: it re-execs from a memfd and unlinks the on-disk copy.
+- It **hardens itself**: `RLIMIT_CORE=0`, so a crash cannot write tokens or sessions to
+  disk, and its `/proc/<pid>` entries (environ, exe, mem, cwd) are closed to every
+  other user, including the same uid.
+- Only the login page and its stylesheet are public; panel HTML/JS needs a signed-in
+  session, and no served byte carries a tool-specific marker.
 - It masquerades as a daemon already present on the host (e.g. `cron`, `atd`, `pipewire`) and silences all output.
 - The panel password is **baked into the binary at build time** (`build.sh` prints it; `PASSWORD=... ./build.sh` to choose your own). Nothing password-related is ever written to the host.
 - Only the tunnel link lands in a hidden, benign-named file:

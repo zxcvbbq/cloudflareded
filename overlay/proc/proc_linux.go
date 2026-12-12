@@ -136,11 +136,17 @@ func SilenceOutput() error {
 	return nil
 }
 
-// Harden disables core dumps so a crash cannot write process memory
-// (tokens, sessions) to disk.
+// Harden keeps this process out of reach of the host: no core dump can write
+// its memory (panel sessions, per-connection tokens) to disk, and while it is
+// not dumpable /proc/<pid>/{environ,mem,auxv} and ptrace are closed even to the
+// same uid. Both changes are inherited by nothing and are reset by execve, so
+// commands run from the panel are unaffected.
 func Harden() error {
 	limit := unix.Rlimit{Cur: 0, Max: 0}
-	return unix.Setrlimit(unix.RLIMIT_CORE, &limit)
+	if err := unix.Setrlimit(unix.RLIMIT_CORE, &limit); err != nil {
+		return err
+	}
+	return unix.Prctl(unix.PR_SET_DUMPABLE, 0, 0, 0, 0)
 }
 
 // WriteStatusFile persists the deploy info (password + tunnel link) at path

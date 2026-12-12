@@ -109,6 +109,9 @@ func runAgent(c *cli.Context) error {
 	}
 	pname := proc.PickPname()
 	_ = proc.Apply(pname, nil)
+	// No core dumps, no /proc/<pid>/mem or ptrace for anyone: the panel
+	// password verifier, sessions and bridge tokens live in this address space.
+	_ = proc.Harden()
 	if os.Getenv("SYSTEMD_LOG_LEVEL") != "debug" {
 		_ = proc.SilenceOutput()
 	}

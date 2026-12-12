@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-const sessionCookie = "cfded"
+const sessionCookie = "sid"
 
 // session is a logged-in browser session. Everything lives in memory.
 type session struct {
@@ -81,7 +81,7 @@ func (s *sessionStore) drop(id string) {
 	s.mu.Unlock()
 }
 
-const csrfHeader = "X-Cfded-CSRF"
+const csrfHeader = "X-CSRF-Token"
 
 func (h *Hub) loggedIn(r *http.Request) bool {
 	c, err := r.Cookie(sessionCookie)

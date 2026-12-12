@@ -48,7 +48,7 @@ func TestLoginWrongPassword(t *testing.T) {
 		t.Errorf("status = %d, want 401", resp.StatusCode)
 	}
 	for _, c := range resp.Cookies() {
-		if c.Name == "cfded" && c.Value != "" {
+		if c.Name == sessionCookie && c.Value != "" {
 			t.Error("cookie set on failed login")
 		}
 	}
@@ -64,7 +64,7 @@ func TestLoginSetsSignedCookieAndCSRF(t *testing.T) {
 	}
 	var session *http.Cookie
 	for _, c := range resp.Cookies() {
-		if c.Name == "cfded" && c.Value != "" {
+		if c.Name == sessionCookie && c.Value != "" {
 			session = c
 		}
 	}
@@ -87,7 +87,7 @@ func TestLoginSetsSignedCookieAndCSRF(t *testing.T) {
 	if resp2.StatusCode != 200 {
 		t.Errorf("dashboard status = %d", resp2.StatusCode)
 	}
-	csrf := extractMeta(t, body, "cfded-csrf")
+	csrf := extractMeta(t, body, "csrf")
 	if csrf == "" {
 		t.Fatal("no csrf meta in dashboard")
 	}
@@ -102,7 +102,7 @@ func TestCSRFRequiredOnPOST(t *testing.T) {
 	resp := login(t, srv, client)
 	var session *http.Cookie
 	for _, c := range resp.Cookies() {
-		if c.Name == "cfded" {
+		if c.Name == sessionCookie {
 			session = c
 		}
 	}
@@ -185,7 +185,7 @@ func TestLogoutViaFormFieldInvalidatesSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	csrf := extractMeta(t, readAll(t, dresp), "cfded-csrf")
+	csrf := extractMeta(t, readAll(t, dresp), "csrf")
 	dresp.Body.Close()
 
 	// Post logout exactly like the HTML form: csrf in the body, no header.

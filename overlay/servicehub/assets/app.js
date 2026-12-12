@@ -6,14 +6,14 @@
     var m = document.querySelector('meta[name="' + name + '"]');
     return m ? m.content : "";
   }
-  var BASE = meta("cfded-base");
-  var CSRF = meta("cfded-csrf");
+  var BASE = meta("base");
+  var CSRF = meta("csrf");
   var API = "/" + BASE + "/admin/api/";
 
   function api(method, op, body) {
     var opts = { method: method, credentials: "same-origin", headers: {} };
     if (method === "POST") {
-      opts.headers["X-Cfded-CSRF"] = CSRF;
+      opts.headers["X-CSRF-Token"] = CSRF;
       opts.headers["Content-Type"] = "application/json";
       opts.body = JSON.stringify(body || {});
     }
@@ -54,7 +54,7 @@
     function apiTokenHeader() {
       // Rendered from server config; fallback built from parts so the asset
       // bytes carry no fixed header name.
-      return meta("cfded-token-header") || "X-Session-Id";
+      return meta("token-header") || "X-Session-Id";
     }
 
     function renderRow(svc) {

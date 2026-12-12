@@ -165,8 +165,11 @@ func TestHTTPProxyStripsPanelCredentials(t *testing.T) {
 		t.Fatalf("proxy status = %d", resp.StatusCode)
 	}
 
-	if strings.Contains(gotCookie, sessionCookie+"=") {
-		t.Errorf("session cookie forwarded to origin: %q", gotCookie)
+	// Exact cookie name: "app_sid" must not trip the check for "sid".
+	for _, kv := range strings.Split(gotCookie, ";") {
+		if name, _, _ := strings.Cut(strings.TrimSpace(kv), "="); name == sessionCookie {
+			t.Errorf("session cookie forwarded to origin: %q", gotCookie)
+		}
 	}
 	if gotToken != "" {
 		t.Errorf("service token forwarded to origin: %q", gotToken)

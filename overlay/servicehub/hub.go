@@ -133,7 +133,7 @@ func clientIP(r *http.Request) string {
 	return host
 }
 
-var metaRe = regexp.MustCompile(`<meta name="` + regexp.QuoteMeta(`cfded-csrf`) + `" content="([^"]*)"`)
+var metaRe = regexp.MustCompile(`<meta name="` + regexp.QuoteMeta(`csrf`) + `" content="([^"]*)"`)
 
 // helpers used by tests
 func readAll(t interface {
