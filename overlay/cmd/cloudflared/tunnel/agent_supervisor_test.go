@@ -87,3 +87,25 @@ func TestSupervisorSurvivesPanic(t *testing.T) {
 		t.Fatalf("calls = %d, agent did not survive panic", calls)
 	}
 }
+
+// A round that stayed up for a while must reset the backoff: only a tunnel
+// that never comes up should escalate to minutes between retries.
+func TestSupervisorResetsBackoffAfterStableRound(t *testing.T) {
+	oldBase, oldStable := supervisorBackoffBase, supervisorStableRound
+	supervisorBackoffBase = 10 * time.Millisecond
+	supervisorStableRound = 5 * time.Millisecond
+	t.Cleanup(func() { supervisorBackoffBase, supervisorStableRound = oldBase, oldStable })
+
+	calls := 0
+	stop := make(chan struct{})
+	go func() { time.Sleep(300 * time.Millisecond); close(stop) }()
+	superviseTunnel(func() error {
+		calls++
+		time.Sleep(10 * time.Millisecond) // every round counts as stable
+		return errors.New("connection dropped")
+	}, stop)
+	// Doubling from 10ms would fit ~5 rounds in this window, a reset fits ~15.
+	if calls < 10 {
+		t.Fatalf("calls = %d in 300ms, backoff was not reset", calls)
+	}
+}

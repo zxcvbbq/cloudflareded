@@ -54,6 +54,21 @@ func validateHTTPTarget(s string) error {
 	return nil
 }
 
+// validateName keeps connection names addressable in a URL path and safe to
+// paste into the shell command the panel generates.
+func validateName(name string) error {
+	if name == "" || len(name) > 64 {
+		return fmt.Errorf("connection name must be 1-64 characters")
+	}
+	for _, r := range name {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '.' || r == '_' || r == '-' {
+			continue
+		}
+		return fmt.Errorf("connection name may only use letters, digits, dot, dash and underscore")
+	}
+	return nil
+}
+
 type registry struct {
 	mu   sync.Mutex
 	tcp  map[string]*TCPService
@@ -68,8 +83,8 @@ func (h *Hub) AddTCP(name, target string) (*TCPService, string, error) {
 	if err := validateTCPTarget(target); err != nil {
 		return nil, "", err
 	}
-	if name == "" || strings.ContainsAny(name, "/?# ") {
-		return nil, "", fmt.Errorf("invalid connection name")
+	if err := validateName(name); err != nil {
+		return nil, "", err
 	}
 	h.registry.mu.Lock()
 	defer h.registry.mu.Unlock()
@@ -88,8 +103,8 @@ func (h *Hub) AddHTTP(name, targetURL string) (*HTTPService, string, error) {
 	if err := validateHTTPTarget(targetURL); err != nil {
 		return nil, "", err
 	}
-	if name == "" || strings.ContainsAny(name, "/?# ") {
-		return nil, "", fmt.Errorf("invalid connection name")
+	if err := validateName(name); err != nil {
+		return nil, "", err
 	}
 	h.registry.mu.Lock()
 	defer h.registry.mu.Unlock()
@@ -183,7 +198,6 @@ func (t *tokenStore) revoke(serviceID string) {
 	delete(t.tokens, serviceID)
 	t.mu.Unlock()
 }
-
 
 func (t *tokenStore) check(serviceID, token string) bool {
 	t.mu.Lock()

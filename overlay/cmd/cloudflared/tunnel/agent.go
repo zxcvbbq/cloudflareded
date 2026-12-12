@@ -173,9 +173,14 @@ var errAgentStopped = errors.New("agent stopped")
 // to 5 minutes. A var so tests can shrink it.
 var supervisorBackoffBase = 2 * time.Second
 
+// supervisorStableRound is how long a round must survive before it counts as
+// a working tunnel rather than a flap; only flaps escalate the backoff.
+var supervisorStableRound = time.Minute
+
 func superviseTunnel(run func() error, stop <-chan struct{}) {
 	backoff := supervisorBackoffBase
 	for {
+		started := time.Now()
 		err := runSafely(run)
 		select {
 		case <-stop:
@@ -186,6 +191,11 @@ func superviseTunnel(run func() error, stop <-chan struct{}) {
 			// Logged before output silencing took effect, or never: the
 			// failure is invisible on purpose; just retry.
 			_ = err
+		}
+		// A tunnel that was up for a while is not flapping: retry at the base
+		// delay so a long-lived link comes back in seconds, not minutes.
+		if time.Since(started) > supervisorStableRound {
+			backoff = supervisorBackoffBase
 		}
 		select {
 		case <-stop:

@@ -3,8 +3,16 @@
 // Package proc hides the agent on the host. Non-linux builds are no-ops.
 package proc
 
+import (
+	"os"
+	"strings"
+)
+
 // IsMemfd reports whether this process was exec'd from a memfd.
 func IsMemfd() bool { return false }
+
+// IsChild reports whether this process is the detached memfd child.
+func IsChild() bool { return false }
 
 // LaunchFromMemfd is a no-op off linux.
 func LaunchFromMemfd() error { return nil }

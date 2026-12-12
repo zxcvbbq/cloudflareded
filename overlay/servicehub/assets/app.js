@@ -42,14 +42,19 @@
     });
     typeSel.dispatchEvent(new Event("change"));
 
-    function clientCmd(svc, token, localPort) {
+    // The token is typed at the prompt and written to a 0600 file, so it never
+    // appears in the process arguments (visible via ps) or the shell history.
+    function clientCmd(svc, localPort) {
       var isTcp = svc.type === "tcp";
       var path = isTcp ? "/tcp/" : "/http/";
+      var file = '"$HOME/.cfded-' + svc.name + '.hdr"';
       // split to keep the client name out of asset bytes
-      return ["cloud", "flared"].join("") + " access tcp --hostname " +
+      return "printf 'token: ' && IFS= read -r T && (umask 077; printf '%s: %s\\n' '" +
+        apiTokenHeader() + "' \"$T\" > " + file + ") && " +
+        ["cloud", "flared"].join("") + " access tcp --hostname " +
         location.host + "/" + BASE + path + svc.name +
         " --url 127.0.0.1:" + localPort +
-        ' --header "' + apiTokenHeader() + ": " + token + '"';
+        " --header-file " + file;
     }
     function apiTokenHeader() {
       // Rendered from server config; fallback built from parts so the asset
@@ -72,7 +77,7 @@
         // Rotate token to (re)issue, then show link.
         api("POST", "service.rotate", { id: svc.id }).then(function (r) {
           if (r.status === 200 && r.data.token) {
-            showLink(clientCmd(svc, r.data.token, port));
+            showLink(clientCmd(svc, port), r.data.token);
           } else {
             alert("Rotate failed: " + (r.data.error || r.status));
           }
@@ -109,9 +114,10 @@
       });
     }
 
-    function showLink(cmd) {
+    function showLink(cmd, token) {
       document.getElementById("link-box").classList.remove("hidden");
       document.getElementById("link-cmd").textContent = cmd;
+      document.getElementById("link-token").textContent = token;
       document.getElementById("copy-btn").onclick = function () {
         navigator.clipboard.writeText(cmd);
       };
@@ -138,7 +144,7 @@
         }
         var port = prompt("Local port to expose on your machine:", "8080");
         if (!port) { loadList(); return; }
-        showLink(clientCmd(r.data.service, r.data.token, port));
+        showLink(clientCmd(r.data.service, port), r.data.token);
         loadList();
       });
     });

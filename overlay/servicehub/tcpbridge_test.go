@@ -1,10 +1,12 @@
 package servicehub
 
 import (
-	"strconv"
+	"bufio"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -164,4 +166,115 @@ func TestServeTCPBridgeByName(t *testing.T) {
 	if string(got) != "by-name" {
 		t.Errorf("echo got %q", got)
 	}
+}
+
+// A quiet client that still answers pings must never be closed: silence is not
+// death, so the bridge has to outlive the probe window.
+func TestServeTCPBridgeSurvivesQuietClient(t *testing.T) {
+	h, srv := newTestHubWith(t, Config{BridgeProbe: 150 * time.Millisecond})
+	target, stop := echoServer(t)
+	defer stop()
+	svc, token, err := h.AddTCP("echo", target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, _, err := dialBridge(t, srv, h.cfg.BasePath, svc.ID, token)
+	if err != nil {
+		t.Fatalf("dial with token: %v", err)
+	}
+	defer conn.Close()
+
+	// A live client reads continuously, which is what answers the pings.
+	msgs := make(chan string, 8)
+	go func() {
+		defer close(msgs)
+		for {
+			conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+			_, b, err := conn.ReadMessage()
+			if err != nil {
+				return
+			}
+			msgs <- string(b)
+		}
+	}()
+
+	// Several probe windows pass in silence.
+	time.Sleep(time.Second)
+
+	if err := conn.WriteMessage(websocket.BinaryMessage, []byte("alive")); err != nil {
+		t.Fatalf("write after idle: %v", err)
+	}
+	select {
+	case got, ok := <-msgs:
+		if !ok {
+			t.Fatal("bridge closed a client that was answering pings")
+		}
+		if got != "alive" {
+			t.Errorf("echo got %q, want %q", got, "alive")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("echo did not come back after the idle period")
+	}
+}
+
+// A client that stops answering pings is gone for good: the bridge must reap
+// itself instead of holding the goroutines and fds forever.
+func TestServeTCPBridgeReapsDeadClient(t *testing.T) {
+	h, srv := newTestHubWith(t, Config{BridgeProbe: 200 * time.Millisecond})
+	target, stop := echoServer(t)
+	defer stop()
+	svc, token, err := h.AddTCP("echo", target)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// A raw socket that completes the upgrade and then never reads or writes
+	// again: the hub's ping goes unanswered, like a NAT-dropped flow.
+	raw, br := rawBridge(t, srv, h.cfg.BasePath, svc.ID, token)
+	defer raw.Close()
+
+	raw.SetReadDeadline(time.Now().Add(5 * time.Second))
+	buf := make([]byte, 512)
+	for {
+		if _, err := br.Read(buf); err != nil {
+			var ne net.Error
+			if errors.As(err, &ne) && ne.Timeout() {
+				t.Fatal("hub kept a dead bridge open")
+			}
+			return // closed: reaped
+		}
+	}
+}
+
+// rawBridge upgrades by hand over plain TCP and returns the socket plus a
+// reader positioned after the handshake response.
+func rawBridge(t *testing.T, srv *httptest.Server, basePath, svcID, token string) (net.Conn, *bufio.Reader) {
+	t.Helper()
+	host := strings.TrimPrefix(srv.URL, "http://")
+	conn, err := net.Dial("tcp", host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := "GET /" + basePath + "/tcp/" + svcID + " HTTP/1.1\r\n" +
+		"Host: " + host + "\r\n" +
+		"Upgrade: websocket\r\n" +
+		"Connection: Upgrade\r\n" +
+		"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n" +
+		"Sec-WebSocket-Version: 13\r\n" +
+		"X-Session-Id: " + token + "\r\n\r\n"
+	if _, err := conn.Write([]byte(req)); err != nil {
+		conn.Close()
+		t.Fatal(err)
+	}
+	br := bufio.NewReader(conn)
+	resp, err := http.ReadResponse(br, nil)
+	if err != nil {
+		conn.Close()
+		t.Fatalf("handshake: %v", err)
+	}
+	if resp.StatusCode != http.StatusSwitchingProtocols {
+		conn.Close()
+		t.Fatalf("handshake status = %d, want 101", resp.StatusCode)
+	}
+	return conn, br
 }

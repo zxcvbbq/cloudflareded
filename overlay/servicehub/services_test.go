@@ -1,6 +1,7 @@
 package servicehub
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -83,5 +84,21 @@ func TestAddHTTPAndRemove(t *testing.T) {
 	h.RemoveService(svc.ID)
 	if len(h.ListServices()) != 0 {
 		t.Error("service not removed")
+	}
+}
+
+// Names are pasted into the client shell command the panel generates, so only
+// characters that need no quoting are allowed.
+func TestValidateName(t *testing.T) {
+	for _, ok := range []string{"mongo", "db-2_primary.local", "A1"} {
+		if err := validateName(ok); err != nil {
+			t.Errorf("validateName(%q) = %v, want nil", ok, err)
+		}
+	}
+	bad := []string{"", "a b", "a/b", "$(id)", "x;y", "a`b`", strings.Repeat("a", 65)}
+	for _, name := range bad {
+		if err := validateName(name); err == nil {
+			t.Errorf("validateName(%q) accepted", name)
+		}
 	}
 }

@@ -10,13 +10,16 @@ import (
 )
 
 func newTestHub(t *testing.T) (*Hub, *httptest.Server) {
+	return newTestHubWith(t, Config{})
+}
+
+// newTestHubWith builds a hub on top of cfg's overrides.
+func newTestHubWith(t *testing.T, cfg Config) (*Hub, *httptest.Server) {
 	t.Helper()
-	h := New(Config{
-		BasePath:    "testbase123",
-		SecretFile:  "",
-		TokenHeader: "X-Session-Id",
-		MaxBody:     1 << 20,
-	}, NewTestSecret(t), NewTestLogger())
+	cfg.BasePath = "testbase123"
+	cfg.TokenHeader = "X-Session-Id"
+	cfg.MaxBody = 1 << 20
+	h := New(cfg, NewTestSecret(t), NewTestLogger())
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
 	return h, srv
