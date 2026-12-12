@@ -59,7 +59,7 @@ flowchart LR
 - **Leaves nothing.** The binary re-execs from memory and deletes its own
   file, renames itself to a daemon already running on the host, silences
   its output, and keeps all state in RAM. The only disk artifact is one
-  hidden file holding the tunnel link — no config, no credentials, no
+  hidden file holding the tunnel link: no config, no credentials, no
   password material.
 - **Closes itself off.** No core dumps, and its `/proc/<pid>` entries
   (environ, exe, mem, cwd) are denied to every other user, including the
@@ -73,7 +73,7 @@ scp dist/cloudflareded user@host:/tmp/cf
 ssh user@host '/tmp/cf'
 ```
 
-That is the whole command — no flags, no secret file. The binary removes
+That is the whole command, no flags and no secret file. The binary removes
 itself immediately and keeps running from memory. A few seconds later the
 tunnel link is written to a hidden file with a benign name:
 
@@ -86,7 +86,7 @@ Open that link, sign in with the build password, done.
 
 Stop it by killing the process (`ps` shows it under a daemon name it
 borrowed from the host); nothing shuts down on its own. A reboot wipes it
-and its connections — redeploy.
+and its connections. Redeploy.
 
 ## Options
 
@@ -123,7 +123,7 @@ GOARCH=arm64 PASSWORD=my-panel-password ./build.sh     # -> dist/cloudflareded-a
 `build.sh` fetches the pinned upstream sources, applies the integration
 patch, overlays this repo's packages and builds one static binary. Without
 `PASSWORD` it generates a random 24-character one. Either way the password
-is printed once at the end of the build — that line is the only record, and
+is printed once at the end of the build, and that line is the only record,
 it can always be recovered from the binary or overridden at startup with
 `--password`.
 
