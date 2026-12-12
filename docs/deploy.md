@@ -3,7 +3,8 @@
 ## Build (in WSL, from repo root)
 
 ```bash
-./build.sh          # -> dist/cloudflareded (linux/amd64, static, garble'd, ~25MB)
+./build.sh                                # -> dist/cloudflareded        (amd64, static, garble'd, ~25MB)
+GOARCH=arm64 ./build.sh                   # -> dist/cloudflareded-arm64  (aarch64)
 ```
 
 First build needs:
@@ -58,10 +59,10 @@ cloudflared access tcp --hostname https://<tunnel>/<panel-path>/tcp/mongo \
 ```
 
 The token header name defaults to `X-Session-Id`. Override it with the
-hidden agent flag (use the same name in the client's `--header`):
+agent's `--token-header` (use the same name in the client's `--header`):
 
 ```bash
-./cloudflareded agent --admin-secret-file /tmp/.d.k --token-header X-Thing
+/tmp/cf --token-header X-Thing
 ```
 
 - **Files**: browse/read/write/rename/delete/download.

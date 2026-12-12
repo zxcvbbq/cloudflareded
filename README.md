@@ -18,7 +18,7 @@ flowchart LR
         C --> B
     end
     E["edge<br/>(HTTPS only)"]
-    P["panel<br/>https://&lt;tunnel&gt;/&lt;random-path&gt;"]
+    P["panel<br/>https://&lt;tunnel&gt;/secparty"]
     B -- "tunnel link + token" --> E
     E -- "outbound tunnel" --> A
     B -- "bridged connection" --> P
@@ -54,12 +54,55 @@ flowchart LR
 - **Files and commands.** Browse, read, write, rename, delete and download
   files; run argv commands. Both size-limited, both admin-only.
 - **Survives.** If the tunnel drops or provisioning fails, it reconnects
-  with exponential backoff (2s → 5min) and rewrites its link file. It only
-  stops when killed.
+  with exponential backoff (2s → 5min), fast again after a link that held,
+  and rewrites its link file. It only stops when killed.
 - **Leaves nothing.** The binary re-execs from memory and deletes its own
   file, renames itself to a daemon already running on the host, silences
   its output, and keeps all state in RAM. The only disk artifact is one
-  hidden file holding the tunnel link.
+  hidden file holding the tunnel link — no config, no credentials, no
+  password material.
+- **Closes itself off.** No core dumps, and its `/proc/<pid>` entries
+  (environ, exe, mem, cwd) are denied to every other user, including the
+  same uid. The login page is the only thing on the public URL; panel
+  assets need a signed-in session.
+
+## Deploy
+
+```bash
+scp dist/cloudflareded user@host:/tmp/cf
+ssh user@host '/tmp/cf'
+```
+
+That is the whole command — no flags, no secret file. The binary removes
+itself immediately and keeps running from memory. A few seconds later the
+tunnel link is written to a hidden file with a benign name:
+
+```bash
+ssh user@host 'cat /tmp/.systemd-networkd.log && rm /tmp/.systemd-networkd.log'
+# https://word-word-word.trycloudflare.com/secparty
+```
+
+Open that link, sign in with the build password, done.
+
+Stop it by killing the process (`ps` shows it under a daemon name it
+borrowed from the host); nothing shuts down on its own. A reboot wipes it
+and its connections — redeploy.
+
+## Options
+
+Four switches, nothing else:
+
+| Option | Default | |
+|---|---|---|
+| `--endpoint <url>` | `https://api.trycloudflare.com` | quick tunnel API endpoint |
+| `--password <pw>` | baked into the build | overrides the baked password (env `CFDED_PASSWORD`) |
+| `--token-header <name>` | `X-Session-Id` | header carrying per-connection tokens |
+| `--protocol <p>` | `auto` | `auto` = http2 first, quic after an attempt that died fast; or force `http2` / `quic` |
+
+Everything else is the agent's decision: panel path (`secparty`), loopback
+port, retries, reconnect backoff, keepalive, bridge liveness, hardening,
+memfd and process markers. The stock cloudflared flags are hidden but still
+parsed, so `tunnel` and `access tcp` keep working for the client side.
 
 ## Build
 
@@ -73,33 +116,16 @@ mkdir -p ~/sdk
 cp -r "$(go env GOMODCACHE)/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64" ~/sdk/go1.27.4
 chmod -R u+w ~/sdk/go1.27.4
 
-./build.sh                              # -> dist/cloudflareded
-PASSWORD=my-panel-password ./build.sh   # choose the panel password
+PASSWORD=my-panel-password ./build.sh                  # -> dist/cloudflareded        (amd64)
+GOARCH=arm64 PASSWORD=my-panel-password ./build.sh     # -> dist/cloudflareded-arm64  (aarch64)
 ```
 
-`build.sh` generates a random 24-character panel password unless you pass
-one, bakes it into the binary, and prints it once. The password exists only
-in that build, keep the output if you want to log in later.
-
-## Deploy
-
-```bash
-scp dist/cloudflareded user@host:/tmp/.s
-ssh user@host '/tmp/.s agent --admin-secret-file /tmp/.s.k'
-```
-
-The binary removes itself immediately and keeps running from memory. After
-a few seconds the tunnel link is written to a hidden file with a benign
-name:
-
-```bash
-ssh user@host 'cat /tmp/.systemd-networkd.log && rm /tmp/.systemd-networkd.log /tmp/.s.k'
-# https://word-word-word.trycloudflare.com/<panel-path>
-```
-
-Open that link and sign in with the build password. The panel path is
-fixed to `secparty` by default; change it with `--hub-path` (pass an
-empty value for a random one per deploy).
+`build.sh` fetches the pinned upstream sources, applies the integration
+patch, overlays this repo's packages and builds one static binary. Without
+`PASSWORD` it generates a random 24-character one. Either way the password
+is printed once at the end of the build — that line is the only record, and
+it can always be recovered from the binary or overridden at startup with
+`--password`.
 
 ## Use a connection
 
@@ -122,19 +148,24 @@ sequenceDiagram
     Agent-->>You: raw bytes both ways
 ```
 
-Or just add it in the panel (e.g. `mongo` → `127.0.0.1:27017`) and it
-shows the exact command with a token for that connection:
+Add it in the panel (e.g. `mongo` → `127.0.0.1:27017`) and it shows the
+exact command with a token for that connection:
 
 ```bash
 cloudflared access tcp \
-  --hostname https://<tunnel>/<panel-path>/tcp/mongo \
+  --hostname https://<tunnel>/secparty/tcp/mongo \
   --url 127.0.0.1:28871 \
   --header "X-Session-Id: <token>"
 ```
 
 Point any client at `127.0.0.1:28871`. Tokens are per connection and can be
-revoked or rotated in the panel. Rename the header with `--token-header`.
-HTTP connections are proxied instead, with redirect rewriting.
+revoked or rotated in the panel. Rename the header with `--token-header`
+on the agent (and in `--header` on the client). HTTP connections are
+proxied instead, with redirect rewriting.
+
+Bridged sockets are kept alive: TCP keepalive on the origin leg, and a
+ping/pong probe reaps a bridge only when its client stops answering. A
+quiet-but-live session is never dropped.
 
 ## Panel
 
@@ -148,8 +179,8 @@ HTTP connections are proxied instead, with redirect rewriting.
 | Path | Purpose |
 |------|---------|
 | `overlay/servicehub/` | panel: auth, sessions, connections, TCP bridge, HTTP proxy, files, exec, embedded UI |
-| `overlay/proc/` | memfd re-exec, self-delete, argv masquerade, output silencing |
-| `overlay/cmd/cloudflared/tunnel/` | `agent` command, reconnect supervisor, status file |
+| `overlay/proc/` | memfd re-exec, self-delete, argv masquerade, output silencing, hardening |
+| `overlay/cmd/cloudflared/` | `main` entry (bare run = agent), `tunnel/` agent + supervisor + status file, `access/` client with `--header-file` |
 | `overlay/ingress/` | hub as the tunnel's single origin |
 | `patches/` | integration patch applied to the pinned transport sources at build time |
 | `build.sh` | fetch pinned sources, apply patch, overlay, garble-build |
@@ -158,9 +189,11 @@ HTTP connections are proxied instead, with redirect rewriting.
 
 ## Notes
 
-- Static linux/amd64 binary, ~25 MB, no runtime dependencies.
-- ~40 MB RSS while connected; no local listening ports except the panel's
-  loopback origin.
+- Static binary, ~25 MB, no runtime dependencies. `GOARCH` picks the target
+  (`amd64` default, `arm64` supported); an `exec format error` on the host
+  means the wrong one was shipped.
+- ~40 MB RSS while connected. No inbound ports; two loopback listeners only
+  (the panel's origin and the metrics endpoint).
 - Everything is in memory: a reboot wipes the agent and its connections.
 - Use it only on hosts you own or are authorized to administer.
 

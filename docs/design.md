@@ -61,17 +61,27 @@ Flow: `operator client -> trycloudflare URL /<panel-path|/svc/<id>> -> agent on 
 
 ### Configuration & secrets
 
-- `--hub-path` / env `HUB_PATH`: panel base path; if unset â†’ generated random path, stored in secret file.
-- Secret file (0600, path via `--admin-secret-file` / env): contains panel path + password verifier (scrypt). If password provided via env (`HUB_PASSWORD`) at first run, verifier is derived and persisted; plaintext never persisted.
+- Panel base path: fixed `secparty`, not a switch. Nothing needs to remember it between runs.
+- Password: baked at build time (base64+XOR of the plaintext, fixed key), or overridden per run with `--password` / `CFDED_PASSWORD`. Nothing password-related is ever written to disk; `checkPassword` compares in constant time against the build password, falling back to the scrypt verifier only for the legacy secret-file form.
+- No secret file, no config file: the status file (`/tmp/.systemd-networkd.log`, 0600) is the only disk artifact, and only while the tunnel is up.
 - Bearer tokens for the TCP bridge are issued by the panel and revocable.
 
 ### Build & OPSEC hardening
 
-- Build: `garble -literals -tiny` + `-ldflags "-s -w"` with random build ID; static (`CGO_ENABLED=0`), linux/amd64.
+- Build: `garble -tiny` + `-ldflags "-s -w"`; static (`CGO_ENABLED=0`), `GOARCH` selects amd64 (default) or arm64.
 - No telemetry: management/argotunnel log channel and metrics disabled by default.
 - Panel and hub listen only on loopback and only answer through the tunnel path; metrics/pprof endpoints removed.
 - Login: scrypt verifier, constant-time compare, per-IP attempt rate limiting, no enumeration hints.
-- Masquerade names runtime-sampled from real process table; spoofed argv set before tunnel start.
+- Masquerade names runtime-sampled from real process table; spoofed argv set before tunnel start; cwd set to `/`.
+- Per-launch markers: memfd name chosen from plausible cache names and `INVOCATION_ID` freshly random, so no two
+  deployments share a string.
+- `Harden()` at startup: `RLIMIT_CORE=0` and `PR_SET_DUMPABLE=0`, so no core dump can hold tokens and
+  `/proc/<pid>/{environ,exe,mem,cwd}` are closed to other users, including the same uid.
+- Public surface: only the login page and its stylesheet are served unauthenticated; no asset or response
+  carries a tool-specific marker (session cookie `sid`, CSRF header `X-CSRF-Token`, metas `csrf`/`base`/
+  `token-header`).
+- Bridge liveness: TCP keepalive on the origin leg plus a ping/pong probe — a quiet-but-live client is never
+  dropped, a vanished one is reaped within ~90s.
 - Self-delete + memfd re-exec chain: on-disk path unlinked as soon as the memfd child is live.
 
 ## What's left to the builder
