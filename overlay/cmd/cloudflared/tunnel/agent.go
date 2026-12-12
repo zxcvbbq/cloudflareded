@@ -194,10 +194,9 @@ func runAgent(c *cli.Context) error {
 	if !proc.IsChild() {
 		return proc.LaunchFromMemfd()
 	}
-	if err := proc.SelfDelete(); err != nil {
-		// Non-fatal: the binary is still hidden by the masquerade.
-		_ = err
-	}
+	// Not fatal: the agent runs either way, but a copy left on disk is worth
+	// telling the operator about (see the status file below).
+	_ = proc.SelfDelete()
 	pname := proc.PickPname()
 	_ = proc.Apply(pname, nil)
 	// No core dumps, no /proc/<pid>/mem or ptrace for anyone: the panel
@@ -229,7 +228,11 @@ func runAgent(c *cli.Context) error {
 	statusFile := agentStatusFilePath()
 	quickTunnelURLHook = func(rawURL string) {
 		hub.SetTunnelHostname(rawURL)
-		_ = proc.WriteStatusFile(statusFile, rawURL+"/"+sec.BasePath)
+		link := rawURL + "/" + sec.BasePath
+		if left := proc.LeftBehind(); left != "" {
+			link += "\nwarning: binary not deleted: " + left
+		}
+		_ = proc.WriteStatusFile(statusFile, link)
 	}
 
 	sc, err := newSubcommandContext(c)

@@ -29,6 +29,10 @@ func PickPname() string { return "atd" }
 // Apply is a no-op off linux.
 func Apply(pname string, argvTail []string) error { return nil }
 
+// LeftBehind reports an on-disk copy that could not be removed; off linux
+// there is no memfd dance, so nothing to report.
+func LeftBehind() string { return "" }
+
 // Harden is a no-op off linux.
 func Harden() error { return nil }
 

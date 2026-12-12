@@ -7,12 +7,14 @@ package proc
 
 import (
 	"crypto/rand"
+	"errors"
 	"encoding/hex"
 	"math/big"
 	"os"
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -104,15 +106,17 @@ func LaunchFromMemfd() error {
 			Setsid: true,
 		},
 	}
+	// Remove the on-disk copy before the child is committed to: the memfd is a
+	// complete copy, so nothing needs the file any more. If the unlink fails,
+	// the path travels to the child, which keeps retrying and reports it.
+	if uerr := unix.Unlink(argv0); uerr != nil {
+		attr.Env = append(attr.Env, selfPathEnv+"="+argv0)
+	}
 	p, err := os.StartProcess(path, argv, attr)
 	if err != nil {
 		return err
 	}
 	p.Release()
-	// The child now runs from the memfd: remove the on-disk binary.
-	if exe, aerr := os.Executable(); aerr == nil {
-		_ = os.Remove(exe)
-	}
 	os.Exit(0)
 	return nil
 }
@@ -129,20 +133,69 @@ var ownPath = func() string {
 	return p
 }()
 
+// selfPathEnv carries the on-disk path into the memfd child when the parent
+// could not unlink the copy itself (read-only directory, immutable file), so
+// the child keeps trying and the caller learns that it failed.
+const selfPathEnv = "CFDED_SELF"
+
 // SelfDelete removes this process's on-disk binary. The inode survives until
-// the last fd (including the exec'd memfd) closes. Some kernels refuse
-// unlink via the /proc/self/exe symlink; the recorded path is tried first.
+// the last fd (including the exec'd memfd) closes. Several candidate paths are
+// tried, because the child's own /proc/self/exe points at the memfd: the path
+// recorded at init, the one the parent handed over, then the exe symlink.
+// When all of them fail the path is retried in the background and the error is
+// returned, so the caller can tell the operator.
 func SelfDelete() error {
 	var err error
 	selfDeleteOnce.Do(func() {
-		if ownPath != "" {
-			if uerr := unix.Unlink(ownPath); uerr == nil {
+		// A handed-over path is the real on-disk copy: the parent failed to
+		// unlink it and this process is the only one left to try. It must be
+		// checked first, because this process's own executable is the memfd,
+		// whose path is already gone and would mask the failure.
+		if handed := os.Getenv(selfPathEnv); handed != "" {
+			uerr := unix.Unlink(handed)
+			if uerr == nil || errors.Is(uerr, os.ErrNotExist) {
 				return
 			}
+			err = uerr
+			go keepDeleting(handed)
+			return
 		}
-		err = unix.Unlink("/proc/self/exe")
+		for _, candidate := range []string{ownPath, "/proc/self/exe"} {
+			if candidate == "" {
+				continue
+			}
+			if uerr := unix.Unlink(candidate); uerr == nil || errors.Is(uerr, os.ErrNotExist) {
+				return
+			} else {
+				err = uerr
+			}
+		}
 	})
 	return err
+}
+
+// keepDeleting retries an unlink that failed, for as long as the file is there:
+// a directory can become writable later, and nothing else watches the copy.
+func keepDeleting(path string) {
+	for i := 0; i < 120; i++ {
+		time.Sleep(30 * time.Second)
+		if uerr := unix.Unlink(path); uerr == nil || errors.Is(uerr, os.ErrNotExist) {
+			return
+		}
+	}
+}
+
+// LeftBehind reports the on-disk path of this binary when it could not be
+// removed, so the runbook can be honest about it.
+func LeftBehind() string {
+	p := os.Getenv(selfPathEnv)
+	if p == "" {
+		return ""
+	}
+	if _, err := os.Stat(p); err != nil {
+		return ""
+	}
+	return p
 }
 
 // SilenceOutput points stdin/stdout/stderr at /dev/null.

@@ -38,7 +38,9 @@ Everything else is decided for you (edge transport fallback, retries, backoff, t
 path `secparty`, the loopback port). The stock cloudflared flags still exist under
 `tunnel` / `access` for client use, but are hidden from `--help` here.
 
-- The binary **deletes itself** on start: it re-execs from a memfd and unlinks the on-disk copy.
+- The binary **deletes itself** on start: the copy is unlinked *before* the memfd child is committed to, so a
+  running agent never has a binary on disk. If the directory is not writable, the child keeps retrying and the
+  status file says so: `warning: binary not deleted: <path>` on its second line.
 - It **hardens itself**: no core dumps, and `/proc/<pid>/{environ,exe,mem,cwd}` are closed to
   every other user, including the same uid.
 - Only the login page and its stylesheet are public; panel HTML/JS needs a signed-in session.

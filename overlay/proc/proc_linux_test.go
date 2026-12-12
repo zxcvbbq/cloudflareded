@@ -159,3 +159,46 @@ func TestChildEnvSanitized(t *testing.T) {
 		t.Error("marker missing from child env")
 	}
 }
+
+// A directory the process cannot write to must not look like success: the
+// handed-over path is reported (and retried), never masked by the memfd path
+// this process actually runs from.
+func TestSelfDeleteReportsUndeletableCopy(t *testing.T) {
+	if os.Getenv("CFDED_SELFDEL_RO") == "1" {
+		if err := SelfDelete(); err == nil {
+			os.Exit(2) // claimed success while the file is still there
+		}
+		os.Exit(0)
+	}
+	src, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	child := dir + "/child"
+	if err := os.WriteFile(child, data, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(dir, 0o755) })
+
+	code, err := runChild(child, map[string]string{
+		"CFDED_SELFDEL_RO": "1",
+		selfPathEnv:        child,
+	})
+	if err != nil {
+		t.Fatalf("child: %v", err)
+	}
+	if code != 0 {
+		t.Fatalf("child exit = %d, want 0 (error reported, not masked)", code)
+	}
+	if _, err := os.Stat(child); err != nil {
+		t.Error("file vanished from a read-only directory")
+	}
+}
