@@ -26,21 +26,11 @@ ssh user@host '/tmp/cf'                          # no flags, nothing else
 - It masquerades as a daemon already present on the host (e.g. `cron`, `atd`, `pipewire`) and silences all output.
 - The panel password is **baked into the binary at build time** (`build.sh` prints it; `PASSWORD=... ./build.sh` to choose your own). Nothing password-related is ever written to the host.
 - The panel path is fixed (`secparty`); override with `--hub-path <name>`.
-- Legacy form, still supported, keeps the panel path in a file instead:
-
-```bash
-ssh user@host '/tmp/cf agent --admin-secret-file /tmp/cf.k'
-# optionally: CFDED_PASSWORD="YOUR-PASSWORD" /tmp/cf agent ... to choose your own
-```
-
-- The binary **deletes itself** immediately: it re-execs from a memfd and unlinks the on-disk copy.
 - It **hardens itself**: `RLIMIT_CORE=0`, so a crash cannot write tokens or sessions to
   disk, and its `/proc/<pid>` entries (environ, exe, mem, cwd) are closed to every
   other user, including the same uid.
 - Only the login page and its stylesheet are public; panel HTML/JS needs a signed-in
   session, and no served byte carries a tool-specific marker.
-- It masquerades as a daemon already present on the host (e.g. `cron`, `atd`, `pipewire`) and silences all output.
-- The panel password is **baked into the binary at build time** (`build.sh` prints it; `PASSWORD=... ./build.sh` to choose your own). Nothing password-related is ever written to the host.
 - Only the tunnel link lands in a hidden, benign-named file:
 
 ```
@@ -50,11 +40,19 @@ ssh user@host '/tmp/cf agent --admin-secret-file /tmp/cf.k'
 - After ~10s retrieve it once, then delete it:
 
 ```bash
-ssh user@host 'cat /tmp/.systemd-networkd.log && rm /tmp/.systemd-networkd.log /tmp/.d.k'
+ssh user@host 'cat /tmp/.systemd-networkd.log && rm /tmp/.systemd-networkd.log'
 # https://word-word-word.trycloudflare.com/<panel-path>
 ```
 
 - Open the link, sign in with the build password.
+
+### Legacy form (optional)
+
+Keeps the panel path in a file instead of the fixed default:
+
+```bash
+ssh user@host '/tmp/cf agent --admin-secret-file /tmp/cf.k'
+# optionally: CFDED_PASSWORD="YOUR-PASSWORD" /tmp/cf agent ... to choose your own
 
 ## Reliability
 
