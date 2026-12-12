@@ -7,15 +7,37 @@ import (
 	"github.com/urfave/cli/v2"
 )
 
-// The agent exposes four switches and nothing else.
-func TestAgentFlagSurface(t *testing.T) {
+func flagNames(t *testing.T, fs []cli.Flag) []string {
+	t.Helper()
 	var names []string
-	for _, f := range AgentFlags() {
+	for _, f := range fs {
 		sf, ok := f.(*cli.StringFlag)
 		if !ok {
 			t.Fatalf("unexpected flag type %T", f)
 		}
 		names = append(names, sf.Name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+func assertFlags(t *testing.T, got, want []string) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("flags = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("flags = %v, want %v", got, want)
+		}
+	}
+}
+
+// The agent exposes four switches and nothing else.
+func TestAgentFlagSurface(t *testing.T) {
+	assertFlags(t, flagNames(t, AgentFlags()), []string{"password", "protocol", "quick-service", "token-header"})
+	for _, f := range AgentFlags() {
+		sf := f.(*cli.StringFlag)
 		switch sf.Name {
 		case "quick-service":
 			if sf.Value != defaultQuickService {
@@ -34,25 +56,23 @@ func TestAgentFlagSurface(t *testing.T) {
 			}
 		}
 	}
-	sort.Strings(names)
-	want := []string{"password", "protocol", "quick-service", "token-header"}
-	if len(names) != len(want) {
-		t.Fatalf("flags = %v, want %v", names, want)
-	}
-	for i := range want {
-		if names[i] != want[i] {
-			t.Fatalf("flags = %v, want %v", names, want)
-		}
-	}
 }
 
-// A bare invocation goes through the global flag set, which already carries the
-// endpoint and protocol flags: only the new ones are added there.
-func TestRootAgentFlagsNoDuplicates(t *testing.T) {
-	for _, f := range RootAgentFlags() {
-		sf := f.(*cli.StringFlag)
-		if sf.Name == "quick-service" || sf.Name == "protocol" {
-			t.Errorf("%s is already a global flag", sf.Name)
+// A bare invocation is served by the global flags, which must expose the same
+// four switches: the upstream --protocol is dropped and re-declared, and the
+// endpoint is added under its own name.
+func TestRootAgentFlags(t *testing.T) {
+	assertFlags(t, flagNames(t, RootAgentFlags()), []string{"endpoint", "password", "protocol", "token-header"})
+
+	inherited := HideInheritedFlags(tunnelFlags(false))
+	for _, f := range inherited {
+		for _, n := range f.Names() {
+			if n == "protocol" {
+				t.Fatal("inherited --protocol survived: would be a duplicate at the top level")
+			}
 		}
+	}
+	if len(inherited) == 0 {
+		t.Fatal("no inherited flags left")
 	}
 }

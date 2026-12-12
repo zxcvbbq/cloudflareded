@@ -70,24 +70,47 @@ func AgentFlags() []cli.Flag {
 // RootAgentFlags is the part of AgentFlags that the top-level command does not
 // already define, so a bare ./cloudflareded can take the same switches.
 func RootAgentFlags() []cli.Flag {
-	out := []cli.Flag{}
-	for _, f := range AgentFlags() {
-		switch sf := f.(type) {
-		case *cli.StringFlag:
-			if sf.Name == "quick-service" || sf.Name == "protocol" {
-				continue // already global flags
-			}
-		}
-		out = append(out, f)
+	return []cli.Flag{
+		&cli.StringFlag{
+			Name:  "endpoint",
+			Usage: "quick tunnel API endpoint",
+			Value: defaultQuickService,
+		},
+		&cli.StringFlag{
+			Name:    "password",
+			Usage:   "panel password (default: the one baked into this build)",
+			EnvVars: []string{agentPasswordEnvName},
+		},
+		&cli.StringFlag{
+			Name:  agentTokenHeaderFlag,
+			Usage: "HTTP header carrying per-connection tokens",
+			Value: "X-Session-Id",
+		},
+		&cli.StringFlag{
+			Name:  "protocol",
+			Usage: "edge transport: auto (http2, falling back to quic), http2, quic",
+			Value: protocolAuto,
+		},
 	}
-	return out
 }
 
 // HideInheritedFlags marks the stock cloudflared switches invisible in help:
 // the agent decides every one of them itself, it only exposes endpoint,
 // password, token header and protocol.
 func HideInheritedFlags(fs []cli.Flag) []cli.Flag {
+	// --protocol is one of the four switches; the upstream flag is dropped here
+	// and re-declared by RootAgentFlags with the agent's own default.
+	out := fs[:0]
 	for _, f := range fs {
+		drop := false
+		for _, n := range f.Names() {
+			if n == flags.Protocol {
+				drop = true
+			}
+		}
+		if drop {
+			continue
+		}
 		switch t := f.(type) {
 		case *altsrc.StringFlag:
 			t.Hidden = true
@@ -116,8 +139,9 @@ func HideInheritedFlags(fs []cli.Flag) []cli.Flag {
 		case *cli.PathFlag:
 			t.Hidden = true
 		}
+		out = append(out, f)
 	}
-	return fs
+	return out
 }
 
 // agentCommand is the (hidden) explicit subcommand form.
@@ -142,6 +166,9 @@ func runAgent(c *cli.Context) error {
 	// Clone: flag values may alias argv backing bytes, which the masquerade
 	// overwrites below.
 	tokenHeader := strings.Clone(c.String(agentTokenHeaderFlag))
+	if ep := strings.Clone(c.String("endpoint")); ep != "" {
+		_ = c.Set("quick-service", ep)
+	}
 	// Password precedence: --password (or CFDED_PASSWORD) overrides the baked
 	// build password, so an operator can change it without a rebuild.
 	if pw := strings.Clone(c.String("password")); pw != "" {
