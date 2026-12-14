@@ -1,11 +1,19 @@
-# Cloudflareded
+<h1 align="center">Cloudflareded</h1>
 
-**English** · [Tiếng Việt](README.vi.md)
+<p align="center">
+  <strong>English</strong> · <a href="README.vi.md" lang="vi">Tiếng Việt</a>
+</p>
 
-A single-binary tunnel agent with an admin panel that lives inside the
-tunnel. Put it on a Linux host you control, open one HTTPS link from
-anywhere, and manage connections to services on that host. No inbound
-ports, no firewall changes, nothing left behind.
+Cloudflareded is a Linux application with a web panel for managing TCP and HTTP
+connections, browsing files, and running commands on the host. The application
+and panel ship as a single executable.
+
+The host opens an outbound tunnel to serve the panel over HTTPS. If the
+connection drops, the application reconnects automatically. The panel URL
+may change when it does.
+
+<details>
+<summary>Architecture diagram</summary>
 
 ```mermaid
 flowchart LR
@@ -31,42 +39,52 @@ flowchart LR
     style S fill:#238636,color:#fff
 ```
 
-## Screenshots
+</details>
 
-| Connections | Files |
-| :---: | :---: |
-| ![Connections](docs/screenshots/panel-dashboard.png) | ![Files](docs/screenshots/panel-files.png) |
+## Admin panel
 
-*Connections lists every target with its token controls. Files browses the host, with rename and delete per entry.*
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Sign-in</strong><br>
+      <img src="docs/screenshots/panel-login.png" alt="Panel password form"><br>
+      The panel limits failed sign-in attempts and protects authenticated requests against CSRF.
+    </td>
+    <td width="50%" valign="top">
+      <strong>Connections</strong><br>
+      <img src="docs/screenshots/panel-dashboard.png" alt="Services listed by name, type, and address"><br>
+      Each service has its own access token. Revoking one leaves the others valid.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Files</strong><br>
+      <img src="docs/screenshots/panel-files.png" alt="Files and directories on the Linux host"><br>
+      Administrators can browse directories, edit and download files, and rename or delete entries.
+    </td>
+    <td width="50%" valign="top">
+      <strong>Commands</strong><br>
+      <img src="docs/screenshots/panel-exec.png" alt="Command output and exit code"><br>
+      The panel runs programs directly, without a shell, and displays their output and exit code.
+    </td>
+  </tr>
+</table>
 
-| Commands | Sign-in |
-| :---: | :---: |
-| ![Commands](docs/screenshots/panel-exec.png) | ![Sign-in](docs/screenshots/panel-login.png) |
+## Sessions and host activity
 
-*Commands run argv and show captured output with the exit code. Everything sits behind one password.*
+The application keeps sessions and connection settings in memory. Restarting
+it clears that state. Files modified on the host and changes made by commands
+can persist after a restart.
 
-## What it does
+The Linux process runs from memory, attempts to delete its executable, and
+can appear under another service’s name. It suppresses terminal output and
+restricts access to process information.
 
-- **One HTTPS link in, everything out.** The agent opens an outbound
-  tunnel and serves its panel through it. Nothing listens on a public
-  interface.
-- **Connections on demand.** Add a TCP or HTTP target from the panel
-  (e.g. `127.0.0.1:27017`) and get a ready-to-run client command with a
-  fresh, revocable token for that connection only.
-- **Files and commands.** Browse, read, write, rename, delete and download
-  files; run argv commands. Both size-limited, both admin-only.
-- **Survives.** If the tunnel drops or provisioning fails, it reconnects
-  with exponential backoff (2s → 5min), fast again after a link that held,
-  and rewrites its link file. It only stops when killed.
-- **Leaves nothing.** The binary re-execs from memory and deletes its own
-  file, renames itself to a daemon already running on the host, silences
-  its output, and keeps all state in RAM. The only disk artifact is one
-  hidden file holding the tunnel link: no config, no credentials, no
-  password material.
-- **Closes itself off.** No core dumps, and its `/proc/<pid>` entries
-  (environ, exe, mem, cwd) are denied to every other user, including the
-  same uid. The login page is the only thing on the public URL; panel
-  assets need a signed-in session.
+> **Security note**
+>
+> The application writes the panel URL to a status file. Host and network logs
+> may also retain records of activity. Treat the URL, access tokens, and build
+> logs as sensitive data.
 
 ## Deploy
 
@@ -92,19 +110,16 @@ and its connections. Redeploy.
 
 ## Options
 
-Four switches, nothing else:
-
-| Option | Default | |
-|---|---|---|
+| Option | Default | Description |
+| :--- | :--- | :--- |
 | `--endpoint <url>` | `https://api.trycloudflare.com` | quick tunnel API endpoint |
 | `--password <pw>` | baked into the build | overrides the baked password (env `CFDED_PASSWORD`) |
 | `--token-header <name>` | `X-Session-Id` | header carrying per-connection tokens |
 | `--protocol <p>` | `auto` | `auto` = http2 first, quic after an attempt that died fast; or force `http2` / `quic` |
 
-Everything else is the agent's decision: panel path (`secparty`), loopback
-port, retries, reconnect backoff, keepalive, bridge liveness, hardening,
-memfd and process markers. The stock cloudflared flags are hidden but still
-parsed, so `tunnel` and `access tcp` keep working for the client side.
+The application manages local ports, retry delays, and connection health
+checks. It also accepts some `cloudflared` options that do not appear in
+the help text.
 
 ## Build
 
@@ -122,12 +137,11 @@ PASSWORD=my-panel-password ./build.sh                  # -> dist/cloudflareded  
 GOARCH=arm64 PASSWORD=my-panel-password ./build.sh     # -> dist/cloudflareded-arm64  (aarch64)
 ```
 
-`build.sh` fetches the pinned upstream sources, applies the integration
-patch, overlays this repo's packages and builds one static binary. Without
-`PASSWORD` it generates a random 24-character one. Either way the password
-is printed once at the end of the build, and that line is the only record,
-it can always be recovered from the binary or overridden at startup with
-`--password`.
+`build.sh` combines the upstream source with this project’s changes to
+produce a single executable.
+
+The executable contains the admin password, and the build prints it to the
+terminal. Sharing the executable or a saved build log can expose the password.
 
 ## Use a connection
 
@@ -165,38 +179,34 @@ revoked or rotated in the panel. Rename the header with `--token-header`
 on the agent (and in `--header` on the client). HTTP connections are
 proxied instead, with redirect rewriting.
 
-Bridged sockets are kept alive: TCP keepalive on the origin leg, and a
-ping/pong probe reaps a bridge only when its client stops answering. A
-quiet-but-live session is never dropped.
-
-## Panel
-
-- Sign in (build password, rate-limited, CSRF-protected sessions)
-- Connections: add/remove, client command with token, revoke, delete
-- Files: browse, read, write, mkdir, rename, delete, download
-- Exec: argv (no shell), captured output, exit code
+A session can stay active without transferring data. The application checks
+whether the client still responds before closing a connection it considers
+unreachable.
 
 ## Repository layout
 
-| Path | Purpose |
-|------|---------|
-| `overlay/servicehub/` | panel: auth, sessions, connections, TCP bridge, HTTP proxy, files, exec, embedded UI |
-| `overlay/proc/` | memfd re-exec, self-delete, argv masquerade, output silencing, hardening |
-| `overlay/cmd/cloudflared/` | `main` entry (bare run = agent), `tunnel/` agent + supervisor + status file, `access/` client with `--header-file` |
-| `overlay/ingress/` | hub as the tunnel's single origin |
-| `patches/` | integration patch applied to the pinned transport sources at build time |
-| `build.sh` | fetch pinned sources, apply patch, overlay, garble-build |
-| `docs/deploy.md` | operator runbook |
-| `docs/design.md` | design notes |
+| Path | Contents |
+| :--- | :--- |
+| `overlay/servicehub/` | Web interface, authentication, sessions, TCP and HTTP connections, files, and commands |
+| `overlay/proc/` | Linux process lifecycle, executable deletion, and process name changes |
+| `overlay/cmd/cloudflared/` | Command-line interface, tunnel management, and client code |
+| `overlay/ingress/` | Integration between the tunnel and the panel |
+| `patches/` | Changes to the upstream source code |
+| `build.sh` | Build script |
+| `docs/deploy.md` | Operations guide |
+| `docs/design.md` | Design notes |
 
-## Notes
+## System requirements and resource use
 
-- Static binary, ~25 MB, no runtime dependencies. `GOARCH` picks the target
-  (`amd64` default, `arm64` supported); an `exec format error` on the host
-  means the wrong one was shipped.
-- ~40 MB RSS while connected. No inbound ports; two loopback listeners only
-  (the panel's origin and the metrics endpoint).
-- Everything is in memory: a reboot wipes the agent and its connections.
-- Use it only on hosts you own or are authorized to administer.
+| Item | Details |
+| :--- | :--- |
+| Platform | Linux on `amd64` or `arm64` |
+| Executable | About 25 MB, statically linked |
+| Resident memory | About 40 MB while connected, depending on workload |
+| Local listeners | The panel and metrics endpoint both listen on the loopback interface |
 
-License: Apache-2.0.
+Use Cloudflareded only on hosts you own or have permission to administer.
+
+## License
+
+Apache-2.0

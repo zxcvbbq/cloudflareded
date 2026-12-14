@@ -1,11 +1,19 @@
-# Cloudflareded
+<h1 align="center">Cloudflareded</h1>
 
-[English](README.md) · **Tiếng Việt**
+<p align="center">
+  <a href="README.md" lang="en">English</a> · <strong>Tiếng Việt</strong>
+</p>
 
-Agent tunnel một nhị phân duy nhất, kèm bảng quản trị sống ngay bên trong
-tunnel. Đặt nó lên một host Linux do bạn kiểm soát, mở một liên kết HTTPS
-từ bất kỳ đâu, và quản lý các kết nối tới service trên host đó. Không mở
-cổng vào, không sửa firewall, không để lại gì phía sau.
+Cloudflareded cho phép bạn quản trị máy chủ Linux ngay trên trình duyệt.
+Từ cùng một giao diện, bạn có thể quản lý các kết nối TCP và HTTP, duyệt tệp
+và chạy lệnh trên máy chủ. Toàn bộ ứng dụng nằm trong một tệp thực thi.
+
+Máy chủ chủ động mở đường hầm để bạn truy cập trang quản trị qua HTTPS.
+Nếu kết nối bị gián đoạn, ứng dụng sẽ tự kết nối lại. Khi đó, địa chỉ trang
+quản trị có thể thay đổi.
+
+<details>
+<summary>Xem sơ đồ hoạt động</summary>
 
 ```mermaid
 flowchart LR
@@ -31,40 +39,53 @@ flowchart LR
     style S fill:#238636,color:#fff
 ```
 
-## Ảnh chụp màn hình
+</details>
 
-| Kết nối | Tệp |
-| :---: | :---: |
-| ![Kết nối](docs/screenshots/panel-dashboard.png) | ![Tệp](docs/screenshots/panel-files.png) |
+## Giao diện quản trị
 
-*Kết nối liệt kê mọi target kèm nút quản lý token. Tệp duyệt host, có đổi tên và xoá cho từng mục.*
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Đăng nhập</strong><br>
+      <img src="docs/screenshots/panel-login.png" alt="Ô nhập mật khẩu trên trang đăng nhập"><br>
+      Ứng dụng giới hạn số lần nhập sai mật khẩu và bảo vệ phiên đăng nhập trước các yêu cầu giả mạo (CSRF).
+    </td>
+    <td width="50%" valign="top">
+      <strong>Kết nối</strong><br>
+      <img src="docs/screenshots/panel-dashboard.png" alt="Danh sách dịch vụ kèm tên, loại kết nối và địa chỉ"><br>
+      Mỗi dịch vụ có một mã truy cập riêng. Bạn có thể thu hồi mã của một dịch vụ mà không ảnh hưởng đến các dịch vụ khác.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Quản lý tệp</strong><br>
+      <img src="docs/screenshots/panel-files.png" alt="Danh sách tệp và thư mục trên máy chủ Linux"><br>
+      Quản trị viên có thể duyệt thư mục, chỉnh sửa và tải tệp về máy, cũng như đổi tên hoặc xóa từng mục.
+    </td>
+    <td width="50%" valign="top">
+      <strong>Chạy lệnh</strong><br>
+      <img src="docs/screenshots/panel-exec.png" alt="Kết quả chạy lệnh và mã thoát"><br>
+      Ứng dụng chạy chương trình trực tiếp, không qua shell. Sau khi chương trình kết thúc, bạn sẽ thấy kết quả và mã thoát ngay trên trang.
+    </td>
+  </tr>
+</table>
 
-| Lệnh | Đăng nhập |
-| :---: | :---: |
-| ![Lệnh](docs/screenshots/panel-exec.png) | ![Đăng nhập](docs/screenshots/panel-login.png) |
+## Dữ liệu nào được lưu lại?
 
-*Lệnh chạy argv và hiện output kèm exit code. Tất cả nằm sau một mật khẩu.*
+Ứng dụng lưu phiên đăng nhập và cấu hình kết nối trong bộ nhớ. Khi khởi động
+lại, ứng dụng sẽ mất thông tin này. Riêng các thay đổi trên máy chủ, chẳng hạn
+như nội dung tệp bạn đã sửa, vẫn có thể còn nguyên.
 
-## Tính năng
+Trên Linux, ứng dụng chạy từ bộ nhớ và cố xóa tệp thực thi ban đầu. Tiến trình
+có thể xuất hiện dưới tên của một dịch vụ khác. Ứng dụng cũng tắt đầu ra trên
+cửa sổ dòng lệnh và hạn chế quyền xem thông tin tiến trình.
 
-- **Một link HTTPS vào, mọi thứ đi ra.** Agent mở một tunnel đi ra ngoài và
-  phục vụ bảng quản trị qua đó. Không có gì lắng nghe trên interface công
-  khai.
-- **Kết nối theo nhu cầu.** Thêm một target TCP hoặc HTTP từ panel (ví dụ
-  `127.0.0.1:27017`) và nhận về lệnh client chạy được ngay, kèm token mới
-  và có thể thu hồi, chỉ cho riêng kết nối đó.
-- **Tệp và lệnh.** Duyệt, đọc, ghi, đổi tên, xoá và tải tệp; chạy lệnh
-  argv. Cả hai đều giới hạn dung lượng, cả hai đều chỉ dành cho admin.
-- **Sống dai.** Nếu tunnel rớt hoặc provisioning thất bại, nó tự kết nối
-  lại với exponential backoff (2s → 5 phút), nhanh trở lại sau một kết nối
-  đã trụ được, và ghi lại link. Nó chỉ dừng khi bị kill.
-- **Không để lại gì.** Nhị phân re-exec từ bộ nhớ và tự xoá tệp của mình,
-  đổi tên thành một daemon đang chạy sẵn trên host, tắt output, và giữ toàn
-  bộ trạng thái trong RAM. Thứ duy nhất trên đĩa là một tệp ẩn chứa link
-  tunnel: không config, không credential, không mật khẩu.
-- **Tự cô lập.** Không core dump, và các mục `/proc/<pid>` (environ, exe,
-  mem, cwd) bị chặn với mọi user khác, kể cả cùng uid. Trang đăng nhập là
-  thứ duy nhất nằm trên URL công khai; asset của panel cần phiên đăng nhập.
+> **Lưu ý về bảo mật**
+>
+> Ứng dụng ghi địa chỉ trang quản trị vào một tệp trạng thái. Nhật ký của máy
+> chủ và thiết bị mạng cũng có thể lưu lại thông tin về phiên làm việc.
+> Địa chỉ trang quản trị, mã truy cập và nhật ký biên dịch đều là thông tin
+> nhạy cảm.
 
 ## Triển khai
 
@@ -88,22 +109,18 @@ Dừng nó bằng cách kill process (`ps` hiện nó dưới tên một daemon 
 host); không có gì tự tắt. Reboot xoá sạch nó và các kết nối. Triển khai
 lại.
 
-## Tuỳ chọn
+## Tùy chọn
 
-Bốn switch, không hơn:
-
-| Tuỳ chọn | Mặc định | |
-|---|---|---|
+| Tùy chọn | Mặc định | Ý nghĩa |
+| :--- | :--- | :--- |
 | `--endpoint <url>` | `https://api.trycloudflare.com` | endpoint API của quick tunnel |
 | `--password <pw>` | đã nhúng vào bản build | ghi đè mật khẩu đã nhúng (env `CFDED_PASSWORD`) |
 | `--token-header <name>` | `X-Session-Id` | header mang token của từng kết nối |
-| `--protocol <p>` | `auto` | `auto` = http2 trước, quic sau một lần thử chết nhanh; hoặc ép `http2` / `quic` |
+| `--protocol <p>` | `auto` | Chế độ tự động ưu tiên HTTP/2 và thử QUIC nếu kết nối ngắt ngay từ đầu. Hai giá trị còn lại là `http2` và `quic`. |
 
-Mọi thứ còn lại là do agent tự quyết: đường dẫn panel (`secparty`), cổng
-loopback, số lần thử, backoff khi kết nối lại, keepalive, độ sống của
-bridge, hardening, memfd và dấu process. Các flag gốc của cloudflared bị ẩn
-nhưng vẫn được parse, nên `tunnel` và `access tcp` vẫn dùng được ở phía
-client.
+Ứng dụng tự quản lý cổng nội bộ, thời gian chờ giữa các lần kết nối lại và
+việc kiểm tra trạng thái kết nối. Một số tùy chọn của `cloudflared` vẫn được
+hỗ trợ dù không xuất hiện trong phần trợ giúp.
 
 ## Biên dịch
 
@@ -121,14 +138,13 @@ PASSWORD=my-panel-password ./build.sh                  # -> dist/cloudflareded  
 GOARCH=arm64 PASSWORD=my-panel-password ./build.sh     # -> dist/cloudflareded-arm64  (aarch64)
 ```
 
-`build.sh` tải source upstream đã pin, áp patch tích hợp, overlay các
-package của repo này và build ra một nhị phân static. Nếu không có
-`PASSWORD` thì nó sinh ngẫu nhiên một mật khẩu 24 ký tự. Cả hai trường hợp
-mật khẩu đều được in một lần ở cuối bản build, và dòng đó là bản ghi duy
-nhất; mật khẩu luôn có thể khôi phục từ nhị phân hoặc ghi đè lúc khởi động
-bằng `--password`.
+`build.sh` tạo một tệp thực thi duy nhất từ mã nguồn gốc và các thay đổi
+trong dự án này.
 
-## Dùng một kết nối
+Mật khẩu quản trị được nhúng vào tệp thực thi và xuất hiện trong nhật ký
+biên dịch. Nếu bạn chia sẻ một trong hai, người nhận có thể biết mật khẩu.
+
+## Kết nối với dịch vụ
 
 ```mermaid
 sequenceDiagram
@@ -164,38 +180,34 @@ có thể thu hồi hoặc xoay vòng trong panel. Đổi tên header bằng
 `--token-header` ở agent (và trong `--header` ở client). Kết nối HTTP thì
 được proxy thay vì bridge, có viết lại redirect.
 
-Socket đã bridge được giữ sống: TCP keepalive ở phía origin, và một probe
-ping/pong chỉ dọn một bridge khi client của nó thôi trả lời. Một phiên im
-lặng nhưng còn sống không bao giờ bị cắt.
+Một phiên có thể vẫn hoạt động dù không có dữ liệu truyền qua. Ứng dụng
+kiểm tra xem máy khách còn phản hồi hay không trước khi đóng kết nối
+vì mất liên lạc.
 
-## Bảng quản trị
+## Cấu trúc mã nguồn
 
-- Đăng nhập (mật khẩu của bản build, có giới hạn tần suất, phiên chống CSRF)
-- Kết nối: thêm/xoá, lệnh client kèm token, thu hồi, xoá
-- Tệp: duyệt, đọc, ghi, tạo thư mục, đổi tên, xoá, tải về
-- Exec: argv (không shell), output được giữ lại, exit code
+| Đường dẫn | Nội dung |
+| :--- | :--- |
+| `overlay/servicehub/` | Giao diện web, xác thực, quản lý phiên, kết nối TCP và HTTP, thao tác với tệp và chạy lệnh |
+| `overlay/proc/` | Quản lý tiến trình trên Linux, xóa tệp thực thi và thay đổi tên tiến trình |
+| `overlay/cmd/cloudflared/` | Giao diện dòng lệnh, quản lý đường hầm và mã nguồn phía máy khách |
+| `overlay/ingress/` | Thành phần kết nối đường hầm với trang quản trị |
+| `patches/` | Các bản vá cho mã nguồn gốc |
+| `build.sh` | Tập lệnh biên dịch |
+| `docs/deploy.md` | Tài liệu vận hành |
+| `docs/design.md` | Ghi chú thiết kế |
 
-## Cấu trúc repository
+## Nền tảng và tài nguyên sử dụng
 
-| Đường dẫn | Mục đích |
-|------|---------|
-| `overlay/servicehub/` | panel: auth, phiên, kết nối, bridge TCP, proxy HTTP, tệp, exec, UI nhúng |
-| `overlay/proc/` | re-exec qua memfd, tự xoá, masquerade argv, tắt output, hardening |
-| `overlay/cmd/cloudflared/` | entry `main` (chạy trần = agent), `tunnel/` agent + supervisor + status file, `access/` client với `--header-file` |
-| `overlay/ingress/` | hub là origin duy nhất của tunnel |
-| `patches/` | patch tích hợp, áp lên source transport đã pin lúc build |
-| `build.sh` | tải source đã pin, áp patch, overlay, garble-build |
-| `docs/deploy.md` | runbook vận hành |
-| `docs/design.md` | ghi chú thiết kế |
+| Hạng mục | Thông tin |
+| :--- | :--- |
+| Hệ điều hành và kiến trúc | Linux trên `amd64` hoặc `arm64` |
+| Tệp thực thi | Khoảng 25 MB, liên kết tĩnh |
+| Bộ nhớ thực tế (RSS) | Khoảng 40 MB khi kết nối, tùy khối lượng công việc |
+| Cổng cục bộ | Trang quản trị và dịch vụ cung cấp số liệu chỉ lắng nghe trên giao diện nội bộ của máy (loopback) |
 
-## Ghi chú
+Chỉ sử dụng Cloudflareded trên máy chủ bạn sở hữu hoặc được phép quản trị.
 
-- Nhị phân static, ~25 MB, không phụ thuộc runtime. `GOARCH` chọn target
-  (mặc định `amd64`, hỗ trợ `arm64`); lỗi `exec format error` trên host
-  nghĩa là đã ship nhầm kiến trúc.
-- ~40 MB RSS khi đang kết nối. Không có cổng vào; chỉ hai listener loopback
-  (origin của panel và endpoint metrics).
-- Mọi thứ nằm trong bộ nhớ: reboot xoá sạch agent và các kết nối.
-- Chỉ dùng trên host bạn sở hữu hoặc được phép quản trị.
+## Giấy phép
 
-License: Apache-2.0.
+Apache-2.0
