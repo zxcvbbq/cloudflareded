@@ -278,3 +278,29 @@ func rawBridge(t *testing.T, srv *httptest.Server, basePath, svcID, token string
 	}
 	return conn, br
 }
+
+// The mirror of the http case: a name that resolves to an http connection is
+// not bridgeable, and "no such connection" hides the reason.
+func TestServeTCPRejectsHTTPConnection(t *testing.T) {
+	h, srv := newTestHub(t)
+	_, originURL := originSetup(t)
+	svc, token, err := h.AddHTTP("web", "http://"+originURL.Host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, resp, err := dialBridge(t, srv, h.cfg.BasePath, svc.Name, token)
+	if err == nil {
+		conn.Close()
+		t.Fatal("upgraded a bridge to an http connection")
+	}
+	if resp == nil {
+		t.Fatal("no response from a refused upgrade")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", resp.StatusCode)
+	}
+	if body := string(readBody(t, resp)); !strings.Contains(body, "http") {
+		t.Errorf("body = %q, want the kind named", body)
+	}
+}

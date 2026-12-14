@@ -29,6 +29,8 @@ func (h *Hub) handleAdminAPI(w http.ResponseWriter, r *http.Request) {
 		h.adminServiceRemove(w, r)
 	case op == "service.revoke" && r.Method == http.MethodPost:
 		h.adminServiceRevoke(w, r)
+	case op == "service.rotate" && r.Method == http.MethodPost:
+		h.adminServiceRotate(w, r)
 	case strings.HasPrefix(op, "file.") && fileOpMethodOK(op, r.Method):
 		h.handleFileOp(w, r, op)
 	case op == "exec" && r.Method == http.MethodPost:
@@ -107,4 +109,22 @@ func (h *Hub) adminServiceRevoke(w http.ResponseWriter, r *http.Request) {
 	}
 	h.RevokeToken(req.ID)
 	h.writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// adminServiceRotate replaces a connection's token, keeping the connection.
+func (h *Hub) adminServiceRotate(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ID string `json:"id"`
+	}
+	if err := json.NewDecoder(h.limitBodyRead(r)).Decode(&req); err != nil || req.ID == "" {
+		h.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "bad json"})
+		return
+	}
+	if _, ok := h.lookupTCP(req.ID); !ok {
+		if _, ok := h.lookupHTTP(req.ID); !ok {
+			h.noSuchConnection(w)
+			return
+		}
+	}
+	h.writeJSON(w, http.StatusOK, map[string]any{"token": h.tokenStore.issue(req.ID)})
 }

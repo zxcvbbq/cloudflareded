@@ -5,18 +5,33 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"strings"
+
+	"github.com/gorilla/websocket"
 )
 
 // serveHTTPProxy forwards requests for an HTTP connection to its origin,
 // rewriting absolute Location headers back to relative so the tunnel stays
 // transparent.
 func (h *Hub) serveHTTPProxy(w http.ResponseWriter, r *http.Request, svcID string) {
+	// Clients address services by name (the generated link) or by ID.
 	svc, ok := h.lookupHTTP(svcID)
 	if !ok {
-		h.writeJSON(w, http.StatusNotFound, map[string]string{"error": "no such connection"})
+		id, kind, named := h.lookupByName(svcID)
+		if !named {
+			h.noSuchConnection(w)
+			return
+		}
+		if svc, ok = h.lookupHTTP(id); !ok {
+			h.wrongKind(w, svcID, kind, "http")
+			return
+		}
+	}
+	if websocket.IsWebSocketUpgrade(r) {
+		// A tcp tunnel needs a 101, which this route never sends.
+		h.wrongKind(w, svc.Name, "http", "tcp")
 		return
 	}
-	if !h.bridgeAuth(r, svcID) {
+	if !h.bridgeAuth(r, svc.ID) {
 		h.writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 		return
 	}

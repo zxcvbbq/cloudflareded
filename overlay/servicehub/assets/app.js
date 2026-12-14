@@ -43,13 +43,19 @@
     typeSel.dispatchEvent(new Event("change"));
 
     function clientCmd(svc, token, localPort) {
-      var isTcp = svc.type === "tcp";
-      var path = isTcp ? "/tcp/" : "/http/";
+      var hdr = apiTokenHeader() + ": " + token;
+      if (svc.type !== "tcp") {
+        // An http connection is proxied, not tunnelled: `access tcp` asks this
+        // route for a WebSocket upgrade it never gets, and only reports
+        // "bad handshake". The client for it is a plain request.
+        return "curl -i --header \"" + hdr + "\" " + location.protocol + "//" +
+          location.host + "/" + BASE + "/http/" + svc.name + "/";
+      }
       // split to keep the client name out of asset bytes
       return ["cloud", "flared"].join("") + " access tcp --hostname " +
-        location.host + "/" + BASE + path + svc.name +
+        location.host + "/" + BASE + "/tcp/" + svc.name +
         " --url 127.0.0.1:" + localPort +
-        ' --header "' + apiTokenHeader() + ": " + token + '"';
+        ' --header "' + hdr + '"';
     }
     function apiTokenHeader() {
       // Rendered from server config; fallback built from parts so the asset

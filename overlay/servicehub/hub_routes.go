@@ -90,7 +90,6 @@ func (h *Hub) handleTCP(w http.ResponseWriter, r *http.Request) {
 	h.serveTCP(w, r, svcID)
 }
 
-
 func (h *Hub) handleRoot(w http.ResponseWriter, r *http.Request) {
 	sess, ok := h.currentSession(r)
 	if !ok {
@@ -137,3 +136,15 @@ func (h *Hub) handleLogout(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/"+h.cfg.BasePath, http.StatusSeeOther)
 }
 
+func (h *Hub) noSuchConnection(w http.ResponseWriter) {
+	h.writeJSON(w, http.StatusNotFound, map[string]string{"error": "no such connection"})
+}
+
+// wrongKind answers a link whose connection belongs to the other route. The
+// client reports a bare "bad handshake" for any answer that is not a 101, so
+// the reason has to travel in the body and the status.
+func (h *Hub) wrongKind(w http.ResponseWriter, name, kind, want string) {
+	h.writeJSON(w, http.StatusBadRequest, map[string]string{
+		"error": "connection " + name + " is registered as " + kind + ", not " + want,
+	})
+}

@@ -35,13 +35,15 @@ func (h *Hub) serveTCP(w http.ResponseWriter, r *http.Request, svcID string) {
 	// Clients address services by name (the generated link) or by ID.
 	svc, ok := h.lookupTCP(svcID)
 	if !ok {
-		if id, _, named := h.lookupByName(svcID); named {
-			svc, ok = h.lookupTCP(id)
+		id, kind, named := h.lookupByName(svcID)
+		if !named {
+			h.noSuchConnection(w)
+			return
 		}
-	}
-	if !ok {
-		h.writeJSON(w, http.StatusNotFound, map[string]string{"error": "no such connection"})
-		return
+		if svc, ok = h.lookupTCP(id); !ok {
+			h.wrongKind(w, svcID, kind, "tcp")
+			return
+		}
 	}
 	if !h.bridgeAuth(r, svc.ID) {
 		h.writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})

@@ -7,6 +7,9 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/gorilla/websocket"
 )
 
 // originSetup returns an httptest origin that echoes the request path and
@@ -188,4 +191,35 @@ func cookieNamed(r *http.Request, name string) string {
 		return ""
 	}
 	return c.Value
+}
+
+// A tcp tunnel pointed at an http connection can never work: /http/ proxies a
+// plain request and never answers 101, so the client only ever reports an
+// opaque "bad handshake". The hub has to name the kind instead.
+func TestHTTPProxyRejectsTCPTunnel(t *testing.T) {
+	h, srv := newTestHub(t)
+	_, originURL := originSetup(t)
+	svc, token, err := h.AddHTTP("web", "http://"+originURL.Host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := "ws" + strings.TrimPrefix(srv.URL, "http") + "/" + h.cfg.BasePath + "/http/" + svc.Name
+	hdr := http.Header{}
+	hdr.Set(h.cfg.TokenHeader, token)
+	d := websocket.Dialer{HandshakeTimeout: 5 * time.Second}
+	conn, resp, err := d.Dial(u, hdr)
+	if err == nil {
+		conn.Close()
+		t.Fatal("tcp tunnel upgraded against an http connection")
+	}
+	if resp == nil {
+		t.Fatal("no response from a refused upgrade")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", resp.StatusCode)
+	}
+	if body := string(readBody(t, resp)); !strings.Contains(body, "http") {
+		t.Errorf("body = %q, want the kind named", body)
+	}
 }

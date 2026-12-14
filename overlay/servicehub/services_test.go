@@ -1,6 +1,7 @@
 package servicehub
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -101,4 +102,48 @@ func TestValidateName(t *testing.T) {
 			t.Errorf("validateName(%q) accepted", name)
 		}
 	}
+}
+
+// The panel's "Client link" button rotates before showing the command, so a
+// rotated service must hand out a working token and retire the old one.
+func TestServiceRotateReplacesToken(t *testing.T) {
+	h, srv := newTestHub(t)
+	api := adminSession(t, h, srv)
+	target, stop := echoServer(t)
+	defer stop()
+	svc, oldToken, err := h.AddTCP("echo", target)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	resp := api("POST", "/admin/api/service.rotate", map[string]any{"id": svc.ID})
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("rotate status %d: %s", resp.StatusCode, readAll(t, resp))
+	}
+	var rr struct {
+		Token string `json:"token"`
+	}
+	body := readAll(t, resp)
+	if err := json.Unmarshal([]byte(body), &rr); err != nil {
+		t.Fatal(err)
+	}
+	if rr.Token == "" || rr.Token == oldToken {
+		t.Fatalf("rotated token = %q, want a fresh one", rr.Token)
+	}
+
+	conn, resp2, err := dialBridge(t, srv, h.cfg.BasePath, svc.Name, oldToken)
+	if err == nil {
+		conn.Close()
+		t.Fatal("old token still opens the bridge")
+	}
+	resp2.Body.Close()
+	if resp2.StatusCode != 401 {
+		t.Errorf("old token status = %d, want 401", resp2.StatusCode)
+	}
+	conn, _, err = dialBridge(t, srv, h.cfg.BasePath, svc.Name, rr.Token)
+	if err != nil {
+		t.Fatalf("rotated token rejected: %v", err)
+	}
+	conn.Close()
 }
