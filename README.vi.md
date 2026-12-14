@@ -17,23 +17,23 @@ quản trị có thể thay đổi.
 
 ```mermaid
 flowchart LR
-    subgraph host["host từ xa"]
-        A["agent<br/>(nhị phân tự xoá)"]
-        S["127.0.0.1:*<br/>service của bạn"]
+    subgraph host["remote host"]
+        A["agent<br/>(self-deleted binary)"]
+        S["127.0.0.1:*<br/>your services"]
         A --> S
     end
-    subgraph your["máy của bạn"]
-        C["mọi TCP client"]
-        B["bridge<br/>(cổng local)"]
+    subgraph your["your machine"]
+        C["any TCP client"]
+        B["bridge<br/>(local port)"]
         C --> B
     end
-    E["edge<br/>(chỉ HTTPS)"]
+    E["edge<br/>(HTTPS only)"]
     P["panel<br/>https://&lt;tunnel&gt;/secparty"]
-    B -- "link tunnel + token" --> E
-    E -- "tunnel đi ra" --> A
-    B -- "kết nối đã bridge" --> P
+    B -- "tunnel link + token" --> E
+    E -- "outbound tunnel" --> A
+    B -- "bridged connection" --> P
     P -- "WebSocket / HTTP" --> A
-    A -. "status file<br/>/tmp/.systemd-networkd.log" .-> Y["bạn (một lần)"]
+    A -. "status file<br/>/tmp/.systemd-networkd.log" .-> Y["you (once)"]
     style A fill:#1f6feb,color:#fff
     style P fill:#8250df,color:#fff
     style S fill:#238636,color:#fff
@@ -150,19 +150,19 @@ biên dịch. Nếu bạn chia sẻ một trong hai, người nhận có thể b
 sequenceDiagram
     autonumber
     actor You
-    participant Panel as Panel (qua tunnel)
-    participant Agent as Agent (host từ xa)
+    participant Panel as Panel (via tunnel)
+    participant Agent as Agent (remote host)
     participant Edge as Edge
-    You->>Panel: thêm kết nối mongo → 127.0.0.1:27017
-    Panel->>Agent: đăng ký target, cấp token
-    Panel-->>You: lệnh client (link + token X-Session-Id)
-    Note over You: chạy lệnh trên máy của bạn
-    You->>Edge: cloudflared access tcp (cổng local 28871)
+    You->>Panel: add connection mongo → 127.0.0.1:27017
+    Panel->>Agent: register target, mint token
+    Panel-->>You: client command (link + X-Session-Id token)
+    Note over You: run the command on your machine
+    You->>Edge: cloudflared access tcp (local port 28871)
     Edge->>Agent: WebSocket + token
     Agent->>Agent: dial 127.0.0.1:27017
-    You->>Edge: mọi TCP client → 127.0.0.1:28871
-    Edge->>Agent: frame nhị phân
-    Agent-->>You: byte thô cả hai chiều
+    You->>Edge: any TCP client → 127.0.0.1:28871
+    Edge->>Agent: binary frames
+    Agent-->>You: raw bytes both ways
 ```
 
 Thêm nó trong panel (ví dụ `mongo` → `127.0.0.1:27017`) và panel hiện đúng

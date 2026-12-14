@@ -12,6 +12,17 @@ The host opens an outbound tunnel to serve the panel over HTTPS. If the
 connection drops, the application reconnects automatically. The panel URL
 may change when it does.
 
+## How Cloudflareded uses `cloudflared`
+
+[`cloudflared`](https://github.com/cloudflare/cloudflared) is Cloudflare’s
+open-source connector for [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/).
+It opens an outbound connection from the host to Cloudflare’s network and
+forwards requests to local services.
+
+Cloudflareded is an independent fork. It uses `cloudflared` for the tunnel and
+adds a web panel with its own authentication, file manager, and command runner.
+The official Cloudflare release does not include this panel.
+
 <details>
 <summary>Architecture diagram</summary>
 
