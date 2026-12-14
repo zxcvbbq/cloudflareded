@@ -100,9 +100,37 @@ ssh user@host 'cat /tmp/.systemd-networkd.log && rm /tmp/.systemd-networkd.log'
 
 Open that link, sign in with the build password, done.
 
-Stop it by killing the process (`ps` shows it under a daemon name it
-borrowed from the host); nothing shuts down on its own. A reboot wipes it
-and its connections. Redeploy.
+## Stop the tunnel (kill switch)
+
+On the Linux host, stop the agent to close the tunnel and disconnect all
+clients. Closing the browser leaves the agent running.
+
+**Find the agent’s PID.** Run `sudo ss -ntup` and look for `pid=` beside the
+outbound tunnel connection. The displayed process name can match a system
+service, so avoid `pkill` and `killall`. Replace `PID` below with the numeric
+process ID (greater than 1). Check the owner and start time against your records.
+If you have the original build’s SHA-256 hash, compare it with the hash below.
+**If you cannot verify the process, do not send a signal.**
+
+```bash
+ps -p PID -o pid,user,lstart,stat,comm
+sudo sha256sum /proc/PID/exe
+```
+
+**Stop the verified process.** Run this as the process owner or an authorized
+administrator.
+
+```bash
+kill -TERM -- PID
+```
+
+Allow time for shutdown, then repeat the `ps` check. If it shows no process,
+the agent has exited. If the same agent is still running, verify the PID again
+before forcing it to stop. Linux can reuse PIDs, and `SIGKILL` skips cleanup.
+
+```bash
+kill -KILL -- PID
+```
 
 ## Options
 
