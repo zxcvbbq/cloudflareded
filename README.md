@@ -54,32 +54,17 @@ flowchart LR
 
 ## Admin panel
 
-<table>
-  <tr>
-    <td width="50%" valign="top">
-      <strong>Sign-in</strong><br>
-      <img src="docs/screenshots/panel-login.png" alt="Panel password form"><br>
-      The panel limits failed sign-in attempts and protects authenticated requests against CSRF.
-    </td>
-    <td width="50%" valign="top">
-      <strong>Connections</strong><br>
-      <img src="docs/screenshots/panel-dashboard.png" alt="Services listed by name, type, and address"><br>
-      Each service has its own access token. Revoking one leaves the others valid.
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <strong>Files</strong><br>
-      <img src="docs/screenshots/panel-files.png" alt="Files and directories on the Linux host"><br>
-      Administrators can browse directories, edit and download files, and rename or delete entries.
-    </td>
-    <td width="50%" valign="top">
-      <strong>Commands</strong><br>
-      <img src="docs/screenshots/panel-exec.png" alt="Command output and exit code"><br>
-      The panel runs programs directly, without a shell, and displays their output and exit code.
-    </td>
-  </tr>
-</table>
+| Connections | Files |
+| :---: | :---: |
+| ![Services listed by name, type, and address](docs/screenshots/panel-dashboard.png) | ![Files and directories on the Linux host](docs/screenshots/panel-files.png) |
+
+*The Connections tab lists services and their token controls. The Files tab shows files and directories on the host.*
+
+| Commands | Sign-in |
+| :---: | :---: |
+| ![Command output and exit code](docs/screenshots/panel-exec.png) | ![Panel password form](docs/screenshots/panel-login.png) |
+
+*The Commands tab shows program output and exit codes. The sign-in page limits failed login attempts.*
 
 ## Sessions and host activity
 

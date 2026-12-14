@@ -43,32 +43,17 @@ flowchart LR
 
 ## Giao diện quản trị
 
-<table>
-  <tr>
-    <td width="50%" valign="top">
-      <strong>Đăng nhập</strong><br>
-      <img src="docs/screenshots/panel-login.png" alt="Ô nhập mật khẩu trên trang đăng nhập"><br>
-      Ứng dụng giới hạn số lần nhập sai mật khẩu và bảo vệ phiên đăng nhập trước các yêu cầu giả mạo (CSRF).
-    </td>
-    <td width="50%" valign="top">
-      <strong>Kết nối</strong><br>
-      <img src="docs/screenshots/panel-dashboard.png" alt="Danh sách dịch vụ kèm tên, loại kết nối và địa chỉ"><br>
-      Mỗi dịch vụ có một mã truy cập riêng. Bạn có thể thu hồi mã của một dịch vụ mà không ảnh hưởng đến các dịch vụ khác.
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <strong>Quản lý tệp</strong><br>
-      <img src="docs/screenshots/panel-files.png" alt="Danh sách tệp và thư mục trên máy chủ Linux"><br>
-      Quản trị viên có thể duyệt thư mục, chỉnh sửa và tải tệp về máy, cũng như đổi tên hoặc xóa từng mục.
-    </td>
-    <td width="50%" valign="top">
-      <strong>Chạy lệnh</strong><br>
-      <img src="docs/screenshots/panel-exec.png" alt="Kết quả chạy lệnh và mã thoát"><br>
-      Ứng dụng chạy chương trình trực tiếp, không qua shell. Sau khi chương trình kết thúc, bạn sẽ thấy kết quả và mã thoát ngay trên trang.
-    </td>
-  </tr>
-</table>
+| Kết nối | Tệp |
+| :---: | :---: |
+| ![Danh sách dịch vụ kèm tên, loại kết nối và địa chỉ](docs/screenshots/panel-dashboard.png) | ![Danh sách tệp và thư mục trên máy chủ Linux](docs/screenshots/panel-files.png) |
+
+*Bên trái là danh sách dịch vụ và các tùy chọn quản lý mã truy cập. Bên phải là các tệp và thư mục trên máy chủ.*
+
+| Lệnh | Đăng nhập |
+| :---: | :---: |
+| ![Kết quả chạy lệnh và mã thoát](docs/screenshots/panel-exec.png) | ![Ô nhập mật khẩu trên trang đăng nhập](docs/screenshots/panel-login.png) |
+
+*Mục Lệnh hiển thị kết quả và mã thoát của chương trình. Trang đăng nhập giới hạn số lần nhập sai mật khẩu.*
 
 ## Dữ liệu nào được lưu lại?
 
